@@ -29,7 +29,7 @@ Subject: [PATCH] feat(effects): follow client blur regions with glass on shell
  create mode 100644 tests/unit/glass_shape.cpp
 
 diff --git a/docs/user/appearance.md b/docs/user/appearance.md
-index c4a45e89..f4facea7 100644
+index c4a45e8..f4facea 100644
 --- a/docs/user/appearance.md
 +++ b/docs/user/appearance.md
 @@ -161,7 +161,23 @@ glass = true
@@ -58,7 +58,7 @@ index c4a45e89..f4facea7 100644
  ### GTK 4 applications
  
 diff --git a/meson.build b/meson.build
-index a1c97940..748b99be 100644
+index a1c9794..748b99b 100644
 --- a/meson.build
 +++ b/meson.build
 @@ -1040,6 +1040,7 @@ core_sources = files(
@@ -70,7 +70,7 @@ index a1c97940..748b99be 100644
    'src/scene/surface_shape.cpp',
    'src/scene/update_batch.cpp',
 diff --git a/src/layer/layer_surface.cpp b/src/layer/layer_surface.cpp
-index a3ec32e4..3b04b64f 100644
+index a3ec32e..3b04b64 100644
 --- a/src/layer/layer_surface.cpp
 +++ b/src/layer/layer_surface.cpp
 @@ -392,6 +392,9 @@ namespace umbriel {
@@ -96,7 +96,7 @@ index a3ec32e4..3b04b64f 100644
        options.enabled = true;
 diff --git a/src/scene/glass_shape.cpp b/src/scene/glass_shape.cpp
 new file mode 100644
-index 00000000..3a4ac64c
+index 0000000..3a4ac64
 --- /dev/null
 +++ b/src/scene/glass_shape.cpp
 @@ -0,0 +1,167 @@
@@ -269,7 +269,7 @@ index 00000000..3a4ac64c
 +} // namespace umbriel
 diff --git a/src/scene/glass_shape.h b/src/scene/glass_shape.h
 new file mode 100644
-index 00000000..bbb508de
+index 0000000..bbb508d
 --- /dev/null
 +++ b/src/scene/glass_shape.h
 @@ -0,0 +1,19 @@
@@ -293,7 +293,7 @@ index 00000000..bbb508de
 +
 +} // namespace umbriel
 diff --git a/src/scene/surface_blur.cpp b/src/scene/surface_blur.cpp
-index 02760784..2be72ab6 100644
+index 0276078..2be72ab 100644
 --- a/src/scene/surface_blur.cpp
 +++ b/src/scene/surface_blur.cpp
 @@ -2,6 +2,7 @@
@@ -333,7 +333,7 @@ index 02760784..2be72ab6 100644
  
    void SurfaceBlur::setAlpha(float alpha) {
 diff --git a/src/scene/surface_blur.h b/src/scene/surface_blur.h
-index 185807ea..5bc0ba50 100644
+index 185807e..5bc0ba5 100644
 --- a/src/scene/surface_blur.h
 +++ b/src/scene/surface_blur.h
 @@ -30,6 +30,9 @@ namespace umbriel {
@@ -347,7 +347,7 @@ index 185807ea..5bc0ba50 100644
  
    // Applies or removes the [appearance.glass] lens on a blur node.
 diff --git a/tests/meson.build b/tests/meson.build
-index 789bed9a..31647647 100644
+index 789bed9..3164764 100644
 --- a/tests/meson.build
 +++ b/tests/meson.build
 @@ -22,6 +22,7 @@ unit_tests = [
@@ -360,7 +360,7 @@ index 789bed9a..31647647 100644
    ['keybind-parse', ['unit/keybind_parse.cpp'], []],
 diff --git a/tests/unit/glass_shape.cpp b/tests/unit/glass_shape.cpp
 new file mode 100644
-index 00000000..fd92f606
+index 0000000..fd92f60
 --- /dev/null
 +++ b/tests/unit/glass_shape.cpp
 @@ -0,0 +1,127 @@
@@ -492,7 +492,7 @@ index 00000000..fd92f606
 +
 +int main() { return RUN_TESTS(); }
 diff --git a/umbrielfx/include/umbrielfx/render/pass.h b/umbrielfx/include/umbrielfx/render/pass.h
-index 5c0c3543..f47de69d 100644
+index 5c0c354..f47de69 100644
 --- a/umbrielfx/include/umbrielfx/render/pass.h
 +++ b/umbrielfx/include/umbrielfx/render/pass.h
 @@ -215,7 +215,9 @@ struct fx_render_box_shadow_options {
@@ -507,7 +507,7 @@ index 5c0c3543..f47de69d 100644
    float glass_light[2]; // unit vector toward the light, in buffer space
    const struct fx_shell_material* shell;
 diff --git a/umbrielfx/include/umbrielfx/types/wlr_scene.h b/umbrielfx/include/umbrielfx/types/wlr_scene.h
-index 58973089..8c3f2425 100644
+index 5897308..8c3f242 100644
 --- a/umbrielfx/include/umbrielfx/types/wlr_scene.h
 +++ b/umbrielfx/include/umbrielfx/types/wlr_scene.h
 @@ -263,6 +263,26 @@ struct fx_glass {
@@ -560,7 +560,7 @@ index 58973089..8c3f2425 100644
   * Change the width and height of an existing blur node.
   */
 diff --git a/umbrielfx/internal/render/fx_renderer/shaders.h b/umbrielfx/internal/render/fx_renderer/shaders.h
-index 3181a636..b6bfc425 100644
+index 3181a63..b6bfc42 100644
 --- a/umbrielfx/internal/render/fx_renderer/shaders.h
 +++ b/umbrielfx/internal/render/fx_renderer/shaders.h
 @@ -259,6 +259,7 @@ bool link_blur2_composite_program(struct blur2_composite_shader* shader, bool ef
@@ -572,7 +572,7 @@ index 3181a636..b6bfc425 100644
  
  bool link_glass_composite_program(struct glass_composite_shader* shader);
 diff --git a/umbrielfx/render/fx_renderer/fx_pass.c b/umbrielfx/render/fx_renderer/fx_pass.c
-index 82f208f6..13c09e03 100644
+index 82f208f..13c09e0 100644
 --- a/umbrielfx/render/fx_renderer/fx_pass.c
 +++ b/umbrielfx/render/fx_renderer/fx_pass.c
 @@ -3671,26 +3671,128 @@ static void render_shell_fill(struct fx_gles_render_pass* pass, const struct fx_
@@ -721,7 +721,7 @@ index 82f208f6..13c09e03 100644
      render(&dst_box, &clip_region, blur->pos_attrib);
    }
 diff --git a/umbrielfx/render/fx_renderer/shaders.c b/umbrielfx/render/fx_renderer/shaders.c
-index 09ef6f4c..5babee71 100644
+index 09ef6f4..5babee7 100644
 --- a/umbrielfx/render/fx_renderer/shaders.c
 +++ b/umbrielfx/render/fx_renderer/shaders.c
 @@ -509,6 +509,10 @@ bool link_glass_composite_program(struct glass_composite_shader* shader) {
@@ -736,7 +736,7 @@ index 09ef6f4c..5babee71 100644
  }
  
 diff --git a/umbrielfx/render/fx_renderer/shaders/blur2.frag b/umbrielfx/render/fx_renderer/shaders/blur2.frag
-index 5506ab6d..d185a77c 100644
+index 5506ab6..d185a77 100644
 --- a/umbrielfx/render/fx_renderer/shaders/blur2.frag
 +++ b/umbrielfx/render/fx_renderer/shaders/blur2.frag
 @@ -250,28 +250,65 @@ uniform vec4 glass_lens;  // refraction, bezel, dispersion, highlight
@@ -870,7 +870,7 @@ index 5506ab6d..d185a77c 100644
    gl_FragColor = shell_pixel(color) * alpha;
  #else
 diff --git a/umbrielfx/tests/glass.c b/umbrielfx/tests/glass.c
-index 87096b61..70dac841 100644
+index 87096b6..70dac84 100644
 --- a/umbrielfx/tests/glass.c
 +++ b/umbrielfx/tests/glass.c
 @@ -173,6 +173,62 @@ static bool clear_is_sharp(struct stage* s) {
@@ -945,7 +945,7 @@ index 87096b61..70dac841 100644
    for (int mode = 0; mode < 3; mode++) {
      const bool optimized = mode == 1;
 diff --git a/umbrielfx/types/scene/fx_nodes.c b/umbrielfx/types/scene/fx_nodes.c
-index ae0cb756..88500f1f 100644
+index ae0cb75..88500f1 100644
 --- a/umbrielfx/types/scene/fx_nodes.c
 +++ b/umbrielfx/types/scene/fx_nodes.c
 @@ -287,6 +287,20 @@ void wlr_scene_blur_set_glass(struct wlr_scene_blur* blur, const struct fx_glass
@@ -970,7 +970,7 @@ index ae0cb756..88500f1f 100644
    return blur->has_glass && !blur->has_shell_material && blur->strength <= 0.0f;
  }
 diff --git a/umbrielfx/types/scene/render_fx_nodes.c b/umbrielfx/types/scene/render_fx_nodes.c
-index ee753ae6..66c7ba53 100644
+index ee753ae..66c7ba5 100644
 --- a/umbrielfx/types/scene/render_fx_nodes.c
 +++ b/umbrielfx/types/scene/render_fx_nodes.c
 @@ -356,6 +356,8 @@ void render_blur_entry(
@@ -983,5 +983,5 @@ index ee753ae6..66c7ba53 100644
        .glass_light = {(light[1].x - light[0].x) / 5.0f, (light[1].y - light[0].y) / 5.0f},
        .shell = blur->has_shell_material ? &blur->shell : NULL,
 -- 
-2.56.1
+2.98.0
 

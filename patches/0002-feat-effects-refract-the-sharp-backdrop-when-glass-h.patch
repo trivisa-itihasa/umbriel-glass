@@ -9,21 +9,23 @@ Subject: [PATCH] feat(effects): refract the sharp backdrop when glass has no
  docs/user/layer-rules.md                      |  2 +-
  docs/user/window-rules-appearance.md          |  2 +-
  src/layer/layer_surface.cpp                   |  4 +-
- src/scene/ssd_frame.cpp                       | 10 ++--
- src/scene/surface_blur.cpp                    |  8 +--
+ src/scene/ssd_frame.cpp                       | 10 ++-
+ src/scene/surface_blur.cpp                    |  8 ++-
  src/scene/surface_blur.h                      |  2 +
  src/view/decoration.cpp                       |  3 +-
  src/view/view_rules.cpp                       |  2 +-
+ tests/harness/checks/render/glass_drag.sh     | 71 +++++++++++++++++++
  umbrielfx/include/umbrielfx/types/wlr_scene.h |  4 +-
  umbrielfx/internal/types/scene/render.h       |  2 +
- umbrielfx/render/fx_renderer/fx_pass.c        | 51 +++++++++++++++----
- umbrielfx/tests/glass.c                       | 30 +++++++++--
- umbrielfx/types/scene/fx_nodes.c              |  6 ++-
- umbrielfx/types/scene/wlr_scene.c             |  8 +--
- 15 files changed, 107 insertions(+), 32 deletions(-)
+ umbrielfx/render/fx_renderer/fx_pass.c        | 51 ++++++++++---
+ umbrielfx/tests/glass.c                       | 30 +++++++-
+ umbrielfx/types/scene/fx_nodes.c              |  6 +-
+ umbrielfx/types/scene/wlr_scene.c             |  8 ++-
+ 16 files changed, 178 insertions(+), 32 deletions(-)
+ create mode 100644 tests/harness/checks/render/glass_drag.sh
 
 diff --git a/docs/user/appearance.md b/docs/user/appearance.md
-index 0df0e749..c4a45e89 100644
+index 0df0e74..c4a45e8 100644
 --- a/docs/user/appearance.md
 +++ b/docs/user/appearance.md
 @@ -133,7 +133,7 @@ saturation = 1.1
@@ -46,7 +48,7 @@ index 0df0e749..c4a45e89 100644
  - A `backdrop_effect` replaces glass. Popups and surfaces using Umbriel's shell material protocol draw without it.
  
 diff --git a/docs/user/layer-rules.md b/docs/user/layer-rules.md
-index e80b5a23..2a0d590f 100644
+index e80b5a2..2a0d590 100644
 --- a/docs/user/layer-rules.md
 +++ b/docs/user/layer-rules.md
 @@ -31,7 +31,7 @@ Selectors are optional: a rule without them matches every layer surface, and eve
@@ -59,7 +61,7 @@ index e80b5a23..2a0d590f 100644
  | `block_capture`     | bool  | Leave the surface out of screenshots and recordings; see [Hide a layer from screenshots](#hide-a-layer-from-screenshots). |
  
 diff --git a/docs/user/window-rules-appearance.md b/docs/user/window-rules-appearance.md
-index c5fca150..acca78da 100644
+index c5fca15..acca78d 100644
 --- a/docs/user/window-rules-appearance.md
 +++ b/docs/user/window-rules-appearance.md
 @@ -20,7 +20,7 @@ blur = true
@@ -72,7 +74,7 @@ index c5fca150..acca78da 100644
  
  ### Client blur requests
 diff --git a/src/layer/layer_surface.cpp b/src/layer/layer_surface.cpp
-index d9bae75b..a3ec32e4 100644
+index d9bae75..a3ec32e 100644
 --- a/src/layer/layer_surface.cpp
 +++ b/src/layer/layer_surface.cpp
 @@ -377,10 +377,11 @@ namespace umbriel {
@@ -97,7 +99,7 @@ index d9bae75b..a3ec32e4 100644
        // Zero disables the renderer's stencil. Keep even the faintest nonzero 8-bit alpha.
        options.ignoreAlpha = std::max(options.ignoreAlpha, 0.5F / 255.0F);
 diff --git a/src/scene/ssd_frame.cpp b/src/scene/ssd_frame.cpp
-index 45be49e6..9b8fbadd 100644
+index 45be49e..9b8fbad 100644
 --- a/src/scene/ssd_frame.cpp
 +++ b/src/scene/ssd_frame.cpp
 @@ -211,7 +211,10 @@ namespace umbriel {
@@ -133,7 +135,7 @@ index 45be49e6..9b8fbadd 100644
          wlr_scene_blur_set_alpha(copy, m_blur->alpha);
          wlr_scene_blur_set_should_only_blur_bottom_layer(copy, m_blur->should_only_blur_bottom_layer);
 diff --git a/src/scene/surface_blur.cpp b/src/scene/surface_blur.cpp
-index 78150336..02760784 100644
+index 7815033..0276078 100644
 --- a/src/scene/surface_blur.cpp
 +++ b/src/scene/surface_blur.cpp
 @@ -185,11 +185,13 @@ namespace umbriel {
@@ -154,7 +156,7 @@ index 78150336..02760784 100644
      wlr_scene_node_set_enabled(&m_node->node, true);
      wlr_scene_node_set_position(&m_node->node, drawBox.x, drawBox.y);
 diff --git a/src/scene/surface_blur.h b/src/scene/surface_blur.h
-index 2b86ee09..185807ea 100644
+index 2b86ee0..185807e 100644
 --- a/src/scene/surface_blur.h
 +++ b/src/scene/surface_blur.h
 @@ -28,6 +28,8 @@ namespace umbriel {
@@ -167,7 +169,7 @@ index 2b86ee09..185807ea 100644
  
    // Applies or removes the [appearance.glass] lens on a blur node.
 diff --git a/src/view/decoration.cpp b/src/view/decoration.cpp
-index 1ba04385..599776d6 100644
+index 1ba0438..599776d 100644
 --- a/src/view/decoration.cpp
 +++ b/src/view/decoration.cpp
 @@ -102,12 +102,13 @@ namespace umbriel {
@@ -186,7 +188,7 @@ index 1ba04385..599776d6 100644
      m_popupBlurOptions = SurfaceBlurOptions{
          .ignoreAlpha = static_cast<float>(rule.blurIgnoreAlpha.value_or(0.4)),
 diff --git a/src/view/view_rules.cpp b/src/view/view_rules.cpp
-index 189e8b15..aa62eea6 100644
+index 189e8b1..aa62eea 100644
 --- a/src/view/view_rules.cpp
 +++ b/src/view/view_rules.cpp
 @@ -807,7 +807,7 @@ namespace umbriel {
@@ -198,8 +200,85 @@ index 189e8b15..aa62eea6 100644
      updateBorderColor(focusChanged);
      setFadeAlpha(m_fadeAlpha);
      m_ruleCaptureBlocked = rule.blockCapture.value_or(false);
+diff --git a/tests/harness/checks/render/glass_drag.sh b/tests/harness/checks/render/glass_drag.sh
+new file mode 100644
+index 0000000..3ffe81f
+--- /dev/null
++++ b/tests/harness/checks/render/glass_drag.sh
+@@ -0,0 +1,71 @@
++#!/usr/bin/env bash
++# A title bar's glass samples the backdrop below the opaque client next to it, which a drag must not leave culled.
++set -euo pipefail
++source "$(dirname "$UMBRIEL_HARNESS_LIB")/title_bar.sh"
++
++cat >>"$UMBRIEL_CONFIG" <<'EOC'
++[animation]
++enabled = false
++[appearance]
++border_width = 2
++outer_border_width = 0
++corner_radius = 10
++drag_opacity = 0.75
++[appearance.shadow]
++enabled = false
++[appearance.title_bar]
++mode = "forced"
++height = 28
++button_background = false
++button_glyph = "never"
++[colors]
++backdrop = "#000000FF"
++[colors.title_bar]
++background = "#00000000"
++background_unfocused = "#00000000"
++text = "#00000000"
++text_unfocused = "#00000000"
++[appearance.blur]
++enabled = true
++optimized = false
++[appearance.glass]
++refraction = 70
++bezel = 128
++dispersion = 0.0
++highlight = 0.0
++tint = "#FFFFFF00"
++[[window_rule]]
++match.title = "^glass-drag$"
++blur = false
++glass = true
++blur_ignore_alpha = 0.0
++default_floating = true
++default_floating_size_px = { width = 480, height = 300 }
++default_position = { x = 173, y = 109, anchor = "top_left" }
++EOC
++"$UMBRIEL" config validate -c "$UMBRIEL_CONFIG" >/dev/null
++"$UMBRIEL" msg config-reload >/dev/null
++"$UMBRIEL" msg workspace-set-layout stacking >/dev/null
++"$UMBRIEL_LAYER_CLIENT" HEADLESS-1 0 >"$UMBRIEL_RUNTIME_DIR/wallpaper.log" 2>&1 &
++await_lines "$UMBRIEL_RUNTIME_DIR/wallpaper.log" ready 1
++OPAQUE_BUFFER=1 FOLLOW_CONFIGURES=1 FILL_COLOR=0xFFFF0000 \
++  "$UMBRIEL_UNMAP_CLIENT" glass-drag 480 300 >"$UMBRIEL_RUNTIME_DIR/window.log" 2>&1 &
++await_window glass-drag
++
++# The wallpaper is one color, so refraction leaves it unchanged. The title text sits left of the sampled columns.
++expect_bar() {
++  local phase=$1 x y image=$UMBRIEL_RUNTIME_DIR/$2.png row
++  "$UMBRIEL" settle >/dev/null
++  read -r x y < <(window_by_title glass-drag | jq -r '[.x, .y] | @tsv')
++  grim -o HEADLESS-1 "$image"
++  for row in 26 20 14 8 2; do
++    assert_region_rgb "$image" "200x1+$((x + 200))+$((y - row))" 85 119 170 "$phase, $row px above the client"
++  done
++}
++
++expect_bar "before the drag" before
++pointer_hold 1280 720 move 300 95 press 272 move 400 175 move 500 275 -- release 272
++expect_bar "during the drag" held
++pointer_release
++expect_bar "after the drag" released
++echo "title bar glass keeps the backdrop below an opaque client through a drag"
 diff --git a/umbrielfx/include/umbrielfx/types/wlr_scene.h b/umbrielfx/include/umbrielfx/types/wlr_scene.h
-index 9b583a4e..58973089 100644
+index 9b583a4..5897308 100644
 --- a/umbrielfx/include/umbrielfx/types/wlr_scene.h
 +++ b/umbrielfx/include/umbrielfx/types/wlr_scene.h
 @@ -960,7 +960,9 @@ void wlr_scene_blur_set_shell_material(struct wlr_scene_blur* blur, const struct
@@ -214,7 +293,7 @@ index 9b583a4e..58973089 100644
  void wlr_scene_blur_set_glass(struct wlr_scene_blur* blur, const struct fx_glass* glass);
  
 diff --git a/umbrielfx/internal/types/scene/render.h b/umbrielfx/internal/types/scene/render.h
-index 9a1c4665..f23077e2 100644
+index 9a1c466..f23077e 100644
 --- a/umbrielfx/internal/types/scene/render.h
 +++ b/umbrielfx/internal/types/scene/render.h
 @@ -80,6 +80,8 @@ void logical_to_buffer_pixel_centers(
@@ -227,7 +306,7 @@ index 9a1c4665..f23077e2 100644
  float scene_blur_glass_reach(const struct wlr_scene_blur* blur, float scale);
  bool scene_blur_node_effective(struct wlr_scene* scene, const struct wlr_scene_blur* blur, struct blur_data* effective);
 diff --git a/umbrielfx/render/fx_renderer/fx_pass.c b/umbrielfx/render/fx_renderer/fx_pass.c
-index 70f5844a..82f208f6 100644
+index 70f5844..82f208f 100644
 --- a/umbrielfx/render/fx_renderer/fx_pass.c
 +++ b/umbrielfx/render/fx_renderer/fx_pass.c
 @@ -3705,6 +3705,8 @@ static void render_blur_composite(
@@ -335,7 +414,7 @@ index 70f5844a..82f208f6 100644
      // Render the blur into its own buffer
      struct fx_render_blur_pass_options blur_options = *fx_options;
 diff --git a/umbrielfx/tests/glass.c b/umbrielfx/tests/glass.c
-index 0feaa193..87096b61 100644
+index 0feaa19..87096b6 100644
 --- a/umbrielfx/tests/glass.c
 +++ b/umbrielfx/tests/glass.c
 @@ -155,6 +155,24 @@ static bool linear_matches(struct stage* s) {
@@ -391,7 +470,7 @@ index 0feaa193..87096b61 100644
          ok = steps_match(&s, name, optimized) && ok;
        }
 diff --git a/umbrielfx/types/scene/fx_nodes.c b/umbrielfx/types/scene/fx_nodes.c
-index 2fa9a4be..ae0cb756 100644
+index 2fa9a4b..ae0cb75 100644
 --- a/umbrielfx/types/scene/fx_nodes.c
 +++ b/umbrielfx/types/scene/fx_nodes.c
 @@ -287,11 +287,15 @@ void wlr_scene_blur_set_glass(struct wlr_scene_blur* blur, const struct fx_glass
@@ -412,10 +491,10 @@ index 2fa9a4be..ae0cb756 100644
  
  void wlr_scene_blur_set_size(struct wlr_scene_blur* blur, int width, int height) {
 diff --git a/umbrielfx/types/scene/wlr_scene.c b/umbrielfx/types/scene/wlr_scene.c
-index 208dc21a..e126fd85 100644
+index e9fd264..ae03a94 100644
 --- a/umbrielfx/types/scene/wlr_scene.c
 +++ b/umbrielfx/types/scene/wlr_scene.c
-@@ -2091,14 +2091,16 @@ get_luminance_multiplier(const struct wlr_color_luminances* src_lum, const struc
+@@ -2167,14 +2167,16 @@ get_luminance_multiplier(const struct wlr_color_luminances* src_lum, const struc
  bool scene_blur_node_effective(
      struct wlr_scene* scene, const struct wlr_scene_blur* blur, struct blur_data* effective
  ) {
@@ -434,7 +513,7 @@ index 208dc21a..e126fd85 100644
      return false;
    }
    if (effective != NULL) {
-@@ -2944,7 +2946,7 @@ bool scene_node_invisible(struct wlr_scene_node* node) {
+@@ -3020,7 +3022,7 @@ bool scene_node_invisible(struct wlr_scene_node* node) {
        return true;
      }
      // A backdrop program draws at zero native strength, so only then does the addon lookup run.
@@ -444,5 +523,5 @@ index 208dc21a..e126fd85 100644
        return animation == NULL
            || animation->shaders[FX_SLOT_WINDOW] == NULL
 -- 
-2.56.1
+2.98.0
 

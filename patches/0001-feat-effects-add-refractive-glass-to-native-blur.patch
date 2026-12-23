@@ -3,6 +3,8 @@ From: trivisa-itihasa <trivisa.itihasa@gmail.com>
 Date: Wed, 23 Dec 2026 00:58:47 +0900
 Subject: [PATCH] feat(effects): add refractive glass to native blur
 
+Visibility updates also visit glass that reads beyond the changed area, so an opaque
+client does not cull the backdrop that the title bar next to it refracts.
 ---
  docs/user/appearance.md                       |  31 +++
  docs/user/layer-rules.md                      |   2 +
@@ -37,13 +39,13 @@ Subject: [PATCH] feat(effects): add refractive glass to native blur
  umbrielfx/types/scene/blur_damage.c           |   2 +
  umbrielfx/types/scene/fx_nodes.c              |  18 ++
  umbrielfx/types/scene/render_fx_nodes.c       |  13 +-
- umbrielfx/types/scene/wlr_scene.c             |   1 +
- 34 files changed, 734 insertions(+), 29 deletions(-)
+ umbrielfx/types/scene/wlr_scene.c             |  93 ++++++-
+ 34 files changed, 818 insertions(+), 37 deletions(-)
  create mode 100644 tests/harness/checks/render/glass.sh
  create mode 100644 umbrielfx/tests/glass.c
 
 diff --git a/docs/user/appearance.md b/docs/user/appearance.md
-index deaeec5b..0df0e749 100644
+index deaeec5..0df0e74 100644
 --- a/docs/user/appearance.md
 +++ b/docs/user/appearance.md
 @@ -131,6 +131,37 @@ saturation = 1.1
@@ -85,7 +87,7 @@ index deaeec5b..0df0e749 100644
  
  Some GTK 4 applications create a background-effect object even when their content does not request blur. Its empty blur region asks Umbriel to leave the background unblurred, including when a matching window rule sets `blur = true`.
 diff --git a/docs/user/layer-rules.md b/docs/user/layer-rules.md
-index 9ef96ce5..e80b5a23 100644
+index 9ef96ce..e80b5a2 100644
 --- a/docs/user/layer-rules.md
 +++ b/docs/user/layer-rules.md
 @@ -31,6 +31,8 @@ Selectors are optional: a rule without them matches every layer surface, and eve
@@ -98,7 +100,7 @@ index 9ef96ce5..e80b5a23 100644
  
  Layer-shell blur is off by default. Every matching rule contributes its settings, and later values take precedence.
 diff --git a/docs/user/window-rules-appearance.md b/docs/user/window-rules-appearance.md
-index a72707ab..c5fca150 100644
+index a72707a..c5fca15 100644
 --- a/docs/user/window-rules-appearance.md
 +++ b/docs/user/window-rules-appearance.md
 @@ -20,6 +20,7 @@ blur = true
@@ -110,7 +112,7 @@ index a72707ab..c5fca150 100644
  
  ### Client blur requests
 diff --git a/examples/config.toml b/examples/config.toml
-index abb7b330..c49f6677 100644
+index abb7b33..c49f667 100644
 --- a/examples/config.toml
 +++ b/examples/config.toml
 @@ -118,6 +118,14 @@ radius = 3
@@ -129,7 +131,7 @@ index abb7b330..c49f6677 100644
  # [appearance.title_bar]
  # mode = "on" # Follow client decoration preferences.
 diff --git a/src/config/change.cpp b/src/config/change.cpp
-index 384fc0b7..eb06ed9e 100644
+index 384fc0b..eb06ed9 100644
 --- a/src/config/change.cpp
 +++ b/src/config/change.cpp
 @@ -261,6 +261,7 @@ namespace umbriel {
@@ -141,7 +143,7 @@ index 384fc0b7..eb06ed9e 100644
              || before.colors.shadow != after.colors.shadow
              || before.layerRules != after.layerRules,
 diff --git a/src/config/config.h b/src/config/config.h
-index eb7f90d4..7bda8b81 100644
+index eb7f90d..7bda8b8 100644
 --- a/src/config/config.h
 +++ b/src/config/config.h
 @@ -624,6 +624,7 @@ namespace umbriel {
@@ -212,7 +214,7 @@ index eb7f90d4..7bda8b81 100644
          bool enabled = true;
          int softness = 10;
 diff --git a/src/config/fields_general.cpp b/src/config/fields_general.cpp
-index 57b03016..ef1c3c8a 100644
+index 57b0301..ef1c3c8 100644
 --- a/src/config/fields_general.cpp
 +++ b/src/config/fields_general.cpp
 @@ -149,6 +149,13 @@ namespace umbriel {
@@ -238,7 +240,7 @@ index 57b03016..ef1c3c8a 100644
            registry::table("tab_bar", &A::tabBar, tabBar),
            registry::table("title_bar", &A::titleBar, titleBar),
 diff --git a/src/config/fields_rules.cpp b/src/config/fields_rules.cpp
-index cfdfd987..0aed7075 100644
+index cfdfd98..0aed707 100644
 --- a/src/config/fields_rules.cpp
 +++ b/src/config/fields_rules.cpp
 @@ -270,6 +270,7 @@ namespace umbriel {
@@ -259,7 +261,7 @@ index cfdfd987..0aed7075 100644
        };
        return fields;
 diff --git a/src/config/resolve.cpp b/src/config/resolve.cpp
-index d202f369..aa08c58f 100644
+index d202f36..aa08c58 100644
 --- a/src/config/resolve.cpp
 +++ b/src/config/resolve.cpp
 @@ -449,6 +449,9 @@ namespace umbriel {
@@ -286,7 +288,7 @@ index d202f369..aa08c58f 100644
          resolved.blockCapture = rule.blockCapture;
        }
 diff --git a/src/layer/layer_surface.cpp b/src/layer/layer_surface.cpp
-index 4412eac5..d9bae75b 100644
+index 4412eac..d9bae75 100644
 --- a/src/layer/layer_surface.cpp
 +++ b/src/layer/layer_surface.cpp
 @@ -380,6 +380,7 @@ namespace umbriel {
@@ -309,7 +311,7 @@ index 4412eac5..d9bae75b 100644
    }
  
 diff --git a/src/scene/ssd_frame.cpp b/src/scene/ssd_frame.cpp
-index eeeb0675..45be49e6 100644
+index eeeb067..45be49e 100644
 --- a/src/scene/ssd_frame.cpp
 +++ b/src/scene/ssd_frame.cpp
 @@ -222,6 +222,7 @@ namespace umbriel {
@@ -329,7 +331,7 @@ index eeeb0675..45be49e6 100644
          wlr_scene_blur_set_should_only_blur_bottom_layer(copy, m_blur->should_only_blur_bottom_layer);
          wlr_scene_node_set_position(&copy->node, m_blur->node.x, m_blur->node.y);
 diff --git a/src/scene/surface_blur.cpp b/src/scene/surface_blur.cpp
-index c07351ed..78150336 100644
+index c07351e..7815033 100644
 --- a/src/scene/surface_blur.cpp
 +++ b/src/scene/surface_blur.cpp
 @@ -43,6 +43,22 @@ namespace umbriel {
@@ -402,7 +404,7 @@ index c07351ed..78150336 100644
        pixman_region32_fini(&clip);
      }
 diff --git a/src/scene/surface_blur.h b/src/scene/surface_blur.h
-index 963ae75d..2b86ee09 100644
+index 963ae75..2b86ee0 100644
 --- a/src/scene/surface_blur.h
 +++ b/src/scene/surface_blur.h
 @@ -26,8 +26,13 @@ namespace umbriel {
@@ -420,7 +422,7 @@ index 963ae75d..2b86ee09 100644
    bool surfaceTransparent(wlr_surface* surface, const wlr_box& surfaceBox);
  
 diff --git a/src/view/decoration.cpp b/src/view/decoration.cpp
-index 128952dd..1ba04385 100644
+index 128952d..1ba0438 100644
 --- a/src/view/decoration.cpp
 +++ b/src/view/decoration.cpp
 @@ -107,6 +107,7 @@ namespace umbriel {
@@ -433,7 +435,7 @@ index 128952dd..1ba04385 100644
          .ignoreAlpha = static_cast<float>(rule.blurIgnoreAlpha.value_or(0.4)),
 diff --git a/tests/harness/checks/render/glass.sh b/tests/harness/checks/render/glass.sh
 new file mode 100644
-index 00000000..20fa3024
+index 0000000..20fa302
 --- /dev/null
 +++ b/tests/harness/checks/render/glass.sh
 @@ -0,0 +1,121 @@
@@ -559,7 +561,7 @@ index 00000000..20fa3024
 +expect_blue "layer glass corner" 0 1 1
 +echo "glass follows window, title bar and layer rules"
 diff --git a/tests/unit/config_change.cpp b/tests/unit/config_change.cpp
-index 50c692dc..bad6e505 100644
+index 50c692d..bad6e50 100644
 --- a/tests/unit/config_change.cpp
 +++ b/tests/unit/config_change.cpp
 @@ -1130,6 +1130,16 @@ UMBRIEL_TEST(blurRulesAndInputReachOnlyTheirConsumers) {
@@ -580,7 +582,7 @@ index 50c692dc..bad6e505 100644
    Config before;
    before.appearance.blur.optimized = false;
 diff --git a/tests/unit/config_resolve.cpp b/tests/unit/config_resolve.cpp
-index c374cd15..03747aba 100644
+index c374cd1..03747ab 100644
 --- a/tests/unit/config_resolve.cpp
 +++ b/tests/unit/config_resolve.cpp
 @@ -649,6 +649,7 @@ UMBRIEL_TEST(windowRuleEffectOverridesUseLastWriterWins) {
@@ -618,7 +620,7 @@ index c374cd15..03747aba 100644
  
    const auto unmatched = umbriel::resolveLayerRules(config, "wallpaper", umbriel::LayerShellLayer::Top, 0);
 diff --git a/umbrielfx/include/umbrielfx/render/pass.h b/umbrielfx/include/umbrielfx/render/pass.h
-index fbe1ed2a..5c0c3543 100644
+index fbe1ed2..5c0c354 100644
 --- a/umbrielfx/include/umbrielfx/render/pass.h
 +++ b/umbrielfx/include/umbrielfx/render/pass.h
 @@ -215,6 +215,9 @@ struct fx_render_box_shadow_options {
@@ -632,7 +634,7 @@ index fbe1ed2a..5c0c3543 100644
    float shell_scale;
    int shell_width, shell_height;
 diff --git a/umbrielfx/include/umbrielfx/types/fx/blur_data.h b/umbrielfx/include/umbrielfx/types/fx/blur_data.h
-index a4e0fc54..d3bb3751 100644
+index a4e0fc5..d3bb375 100644
 --- a/umbrielfx/include/umbrielfx/types/fx/blur_data.h
 +++ b/umbrielfx/include/umbrielfx/types/fx/blur_data.h
 @@ -11,6 +11,8 @@ struct blur_data {
@@ -645,7 +647,7 @@ index a4e0fc54..d3bb3751 100644
  
  struct blur_data blur_data_get_default(void);
 diff --git a/umbrielfx/include/umbrielfx/types/wlr_scene.h b/umbrielfx/include/umbrielfx/types/wlr_scene.h
-index 0d647039..9b583a4e 100644
+index 0d64703..9b583a4 100644
 --- a/umbrielfx/include/umbrielfx/types/wlr_scene.h
 +++ b/umbrielfx/include/umbrielfx/types/wlr_scene.h
 @@ -254,6 +254,15 @@ struct fx_shell_material {
@@ -688,7 +690,7 @@ index 0d647039..9b583a4e 100644
   * Change the width and height of an existing blur node.
   */
 diff --git a/umbrielfx/internal/render/fx_renderer/fx_renderer.h b/umbrielfx/internal/render/fx_renderer/fx_renderer.h
-index f89dbd43..c705c831 100644
+index f89dbd4..c705c83 100644
 --- a/umbrielfx/internal/render/fx_renderer/fx_renderer.h
 +++ b/umbrielfx/internal/render/fx_renderer/fx_renderer.h
 @@ -308,6 +308,7 @@ struct fx_renderer {
@@ -700,7 +702,7 @@ index f89dbd43..c705c831 100644
  
    bool animation_shadow_attempted;
 diff --git a/umbrielfx/internal/render/fx_renderer/shaders.h b/umbrielfx/internal/render/fx_renderer/shaders.h
-index 73c4e3dd..3181a636 100644
+index 73c4e3d..3181a63 100644
 --- a/umbrielfx/internal/render/fx_renderer/shaders.h
 +++ b/umbrielfx/internal/render/fx_renderer/shaders.h
 @@ -256,6 +256,12 @@ struct blur2_composite_shader {
@@ -717,7 +719,7 @@ index 73c4e3dd..3181a636 100644
    struct blur2_composite_shader composite;
    GLint local, extent, bar, radii, card, style, shadow, shadow_color, corner_shape, tint, outline;
 diff --git a/umbrielfx/internal/types/scene/render.h b/umbrielfx/internal/types/scene/render.h
-index 7d792f05..9a1c4665 100644
+index 7d792f0..9a1c466 100644
 --- a/umbrielfx/internal/types/scene/render.h
 +++ b/umbrielfx/internal/types/scene/render.h
 @@ -80,6 +80,8 @@ void logical_to_buffer_pixel_centers(
@@ -730,7 +732,7 @@ index 7d792f05..9a1c4665 100644
  
  bool node_in_drag_animation(struct wlr_scene_node* node);
 diff --git a/umbrielfx/meson.build b/umbrielfx/meson.build
-index edae06db..6766b842 100644
+index edae06d..6766b84 100644
 --- a/umbrielfx/meson.build
 +++ b/umbrielfx/meson.build
 @@ -331,6 +331,16 @@ if build_tests
@@ -751,7 +753,7 @@ index edae06db..6766b842 100644
      'umbrielfx-effects-test',
      'tests/effects.c',
 diff --git a/umbrielfx/render/fx_renderer/fx_pass.c b/umbrielfx/render/fx_renderer/fx_pass.c
-index 49618c22..70f5844a 100644
+index 49618c2..70f5844 100644
 --- a/umbrielfx/render/fx_renderer/fx_pass.c
 +++ b/umbrielfx/render/fx_renderer/fx_pass.c
 @@ -3671,6 +3671,26 @@ static void render_shell_fill(struct fx_gles_render_pass* pass, const struct fx_
@@ -823,7 +825,7 @@ index 49618c22..70f5844a 100644
    TRACY_ZONE_TEXT_f("Use Optimized Blur: %d", fx_options->use_optimized_blur);
    TRACY_ZONE_TEXT_f("Fused Composite: %d", fuse);
 diff --git a/umbrielfx/render/fx_renderer/fx_renderer.c b/umbrielfx/render/fx_renderer/fx_renderer.c
-index 2d80561c..5d398d87 100644
+index 2d80561..5d398d8 100644
 --- a/umbrielfx/render/fx_renderer/fx_renderer.c
 +++ b/umbrielfx/render/fx_renderer/fx_renderer.c
 @@ -131,6 +131,7 @@ static inline void free_shaders(struct fx_renderer* renderer) {
@@ -846,7 +848,7 @@ index 2d80561c..5d398d87 100644
        || !link_shell_composite_program(&renderer->shaders.shell_fill, false)) {
      wlr_log(WLR_ERROR, "Could not link shell material shaders");
 diff --git a/umbrielfx/render/fx_renderer/shaders.c b/umbrielfx/render/fx_renderer/shaders.c
-index 05322428..09ef6f4c 100644
+index 0532242..09ef6f4 100644
 --- a/umbrielfx/render/fx_renderer/shaders.c
 +++ b/umbrielfx/render/fx_renderer/shaders.c
 @@ -421,10 +421,11 @@ bool link_blur1_program(struct blur_shader* shader) {
@@ -915,7 +917,7 @@ index 05322428..09ef6f4c 100644
    }
    GLuint program = shader->composite.blur.base.program;
 diff --git a/umbrielfx/render/fx_renderer/shaders/blur2.frag b/umbrielfx/render/fx_renderer/shaders/blur2.frag
-index 9c06ae4f..5506ab6d 100644
+index 9c06ae4..5506ab6 100644
 --- a/umbrielfx/render/fx_renderer/shaders/blur2.frag
 +++ b/umbrielfx/render/fx_renderer/shaders/blur2.frag
 @@ -1,8 +1,9 @@
@@ -1030,7 +1032,7 @@ index 9c06ae4f..5506ab6d 100644
    } else if (linear == TRANSFER_FUNCTION_SRGB && color_alpha != 0.0) {
 diff --git a/umbrielfx/tests/glass.c b/umbrielfx/tests/glass.c
 new file mode 100644
-index 00000000..0feaa193
+index 0000000..0feaa19
 --- /dev/null
 +++ b/umbrielfx/tests/glass.c
 @@ -0,0 +1,258 @@
@@ -1293,7 +1295,7 @@ index 00000000..0feaa193
 +  return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 +}
 diff --git a/umbrielfx/types/fx/blur_data.c b/umbrielfx/types/fx/blur_data.c
-index 14b17c4e..9ef6d943 100644
+index 14b17c4..9ef6d94 100644
 --- a/umbrielfx/types/fx/blur_data.c
 +++ b/umbrielfx/types/fx/blur_data.c
 @@ -20,7 +20,11 @@ bool blur_data_should_parameters_blur_effects(struct blur_data* blur_data) {
@@ -1319,7 +1321,7 @@ index 14b17c4e..9ef6d943 100644
    blur_data.radius = fmax(0, fmin(ref_blur_data->radius, new_size / pow(2, blur_data.num_passes + 1)));
  
 diff --git a/umbrielfx/types/scene/blur_damage.c b/umbrielfx/types/scene/blur_damage.c
-index 7a6fa914..32b923d4 100644
+index 7a6fa91..32b923d 100644
 --- a/umbrielfx/types/scene/blur_damage.c
 +++ b/umbrielfx/types/scene/blur_damage.c
 @@ -267,6 +267,8 @@ bool scene_output_prepare_blur_damage(
@@ -1332,7 +1334,7 @@ index 7a6fa914..32b923d4 100644
        // is damaged anyway, but still make sure to let the renderer know that
        // there's blur nodes to render.
 diff --git a/umbrielfx/types/scene/fx_nodes.c b/umbrielfx/types/scene/fx_nodes.c
-index cae0a2d5..2fa9a4be 100644
+index cae0a2d..2fa9a4b 100644
 --- a/umbrielfx/types/scene/fx_nodes.c
 +++ b/umbrielfx/types/scene/fx_nodes.c
 @@ -276,6 +276,24 @@ void wlr_scene_blur_set_shell_material(struct wlr_scene_blur* blur, const struct
@@ -1361,7 +1363,7 @@ index cae0a2d5..2fa9a4be 100644
    if (blur->width == width && blur->height == height) {
      return;
 diff --git a/umbrielfx/types/scene/render_fx_nodes.c b/umbrielfx/types/scene/render_fx_nodes.c
-index c9114305..ee753ae6 100644
+index c911430..ee753ae 100644
 --- a/umbrielfx/types/scene/render_fx_nodes.c
 +++ b/umbrielfx/types/scene/render_fx_nodes.c
 @@ -346,7 +346,18 @@ void render_blur_entry(
@@ -1393,17 +1395,144 @@ index c9114305..ee753ae6 100644
        .blur_strength = blur->has_shell_material && !live ? 0.0f : blur->strength,
        .clipped_region = {
 diff --git a/umbrielfx/types/scene/wlr_scene.c b/umbrielfx/types/scene/wlr_scene.c
-index 7cb0c786..208dc21a 100644
+index 7cb0c78..e9fd264 100644
 --- a/umbrielfx/types/scene/wlr_scene.c
 +++ b/umbrielfx/types/scene/wlr_scene.c
-@@ -933,6 +933,7 @@ static bool scene_node_update_iterator(
-       float scale = 1.0f;
-       struct wlr_scene_output* output;
-       wl_list_for_each(output, data->outputs, link) { scale = fminf(scale, output->output->scale); }
-+      effective.reach = scene_blur_glass_reach(blur, scale);
+@@ -854,6 +854,58 @@ static void restack_xwayland_surface(struct wlr_scene_node* node, struct wlr_box
+ }
+ #endif
+ 
++// How far outside its own pixels a live blur reads the composition, in logical pixels.
++static int scene_blur_sample_margin(
++    const struct wlr_scene_blur* blur, struct blur_data* effective, const struct wl_list* outputs
++) {
++  float scale = 1.0f;
++  struct wlr_scene_output* output;
++  wl_list_for_each(output, outputs, link) { scale = fminf(scale, output->output->scale); }
++  effective->reach = scene_blur_glass_reach(blur, scale);
++  return (int)ceilf(blur_data_calc_size(effective) / scale);
++}
++
++// Adds to `samples` what the live blurs inside `update` read around it, and returns the largest distance any live blur
++// in the scene reads across.
++static int scene_collect_blur_samples(
++    struct wlr_scene* scene, struct wlr_scene_node* node, int lx, int ly, const pixman_region32_t* update,
++    pixman_region32_t* samples
++) {
++  if (!node->enabled) {
++    return 0;
++  }
++  if (node->type == WLR_SCENE_NODE_TREE) {
++    int margin = 0;
++    struct wlr_scene_node* child;
++    wl_list_for_each(child, &wlr_scene_tree_from_node(node)->children, link) {
++      const int nested = scene_collect_blur_samples(scene, child, lx + child->x, ly + child->y, update, samples);
++      margin = nested > margin ? nested : margin;
++    }
++    return margin;
++  }
++  if (node->type != WLR_SCENE_NODE_BLUR) {
++    return 0;
++  }
++  const struct wlr_scene_blur* blur = wlr_scene_blur_from_node(node);
++  struct blur_data effective;
++  if (blur->should_only_blur_bottom_layer || !scene_blur_node_effective(scene, blur, &effective)) {
++    return 0;
++  }
++  const int margin = scene_blur_sample_margin(blur, &effective, &scene->outputs);
++  struct wlr_box box = {.x = lx, .y = ly};
++  scene_node_get_size(node, &box.width, &box.height);
++  scene_presentation_bounds(node, &box);
++  pixman_region32_t changed;
++  pixman_region32_init(&changed);
++  pixman_region32_intersect_rect(&changed, update, box.x, box.y, box.width, box.height);
++  if (pixman_region32_not_empty(&changed)) {
++    wlr_region_expand(&changed, &changed, margin);
++    pixman_region32_union(samples, samples, &changed);
++  }
++  pixman_region32_fini(&changed);
++  return margin;
++}
++
+ static bool scene_node_update_iterator(
+     struct wlr_scene_node* node, int lx, int ly, const pixman_region32_t* acc_clip, void* _data
+ ) {
+@@ -930,12 +982,9 @@ static bool scene_node_update_iterator(
+         && scene_blur_node_effective(data->scene, blur, &effective)
+     ) {
+       // Live blur samples behind opaque edges. Restore only that footprint for nodes below the blur.
+-      float scale = 1.0f;
+-      struct wlr_scene_output* output;
+-      wl_list_for_each(output, data->outputs, link) { scale = fminf(scale, output->output->scale); }
        pixman_region32_t samples;
        pixman_region32_init(&samples);
-       wlr_region_expand(&samples, &node->visible, (int)ceilf(blur_data_calc_size(&effective) / scale));
+-      wlr_region_expand(&samples, &node->visible, (int)ceilf(blur_data_calc_size(&effective) / scale));
++      wlr_region_expand(&samples, &node->visible, scene_blur_sample_margin(blur, &effective, data->outputs));
+       pixman_region32_intersect(&samples, &samples, data->update_region);
+       pixman_region32_union(data->visible, data->visible, &samples);
+       pixman_region32_fini(&samples);
+@@ -1023,16 +1072,30 @@ void scene_node_bounds(struct wlr_scene_node* node, int x, int y, pixman_region3
+ void scene_update_region_collect(
+     struct wlr_scene* scene, const pixman_region32_t* update_region, pixman_region32_t* visible_out
+ ) {
++  // A live blur reads the composition around itself. Opaque content beside one must not cull what it reads: a changed
++  // blur widens the update by its footprint, and the walk also visits the unchanged blurs that read into the update.
++  pixman_region32_t region;
++  pixman_region32_init(&region);
++  pixman_region32_copy(&region, update_region);
++  int margin = 0;
++  if (scene->calculate_visibility && is_scene_blur_enabled(&scene->blur_data)) {
++    margin = scene_collect_blur_samples(
++        scene, &scene->tree.node, scene->tree.node.x, scene->tree.node.y, update_region, &region
++    );
++  }
++
+   pixman_region32_t visible;
+   pixman_region32_init(&visible);
+-  pixman_region32_copy(&visible, update_region);
++  pixman_region32_copy(&visible, &region);
++  pixman_region32_t gained;
++  pixman_region32_init(&gained);
+ 
+   struct pixman_box32* region_box = pixman_region32_extents(update_region);
+   struct scene_update_data data = {
+       .scene = scene,
+       .effects = scene_effects_get(scene, false),
+       .visible = &visible,
+-      .update_region = update_region,
++      .update_region = &region,
+       .update_box =
+           {
+               .x = region_box->x1,
+@@ -1043,12 +1106,26 @@ void scene_update_region_collect(
+       .outputs = &scene->outputs,
+       .calculate_visibility = scene->calculate_visibility,
+       .restack_xwayland_surfaces = scene->restack_xwayland_surfaces,
+-      .visible_out = visible_out,
++      .visible_out = visible_out != NULL ? &gained : NULL,
+   };
+ 
+   // update node visibility and output enter/leave events
+-  scene_nodes_in_box(&scene->tree.node, &data.update_box, scene_node_update_iterator, &data);
++  const struct pixman_box32* walk = pixman_region32_extents(&region);
++  struct wlr_box walk_box = {
++      .x = walk->x1 - margin,
++      .y = walk->y1 - margin,
++      .width = walk->x2 - walk->x1 + 2 * margin,
++      .height = walk->y2 - walk->y1 + 2 * margin,
++  };
++  scene_nodes_in_box(&scene->tree.node, &walk_box, scene_node_update_iterator, &data);
+ 
++  if (visible_out != NULL) {
++    // Pixels gained only as blur input stay covered, so they need no repaint of their own.
++    pixman_region32_intersect(&gained, &gained, update_region);
++    pixman_region32_union(visible_out, visible_out, &gained);
++  }
++  pixman_region32_fini(&gained);
++  pixman_region32_fini(&region);
+   pixman_region32_fini(&visible);
+ }
+ 
 -- 
-2.56.1
+2.98.0
 
