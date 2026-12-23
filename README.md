@@ -63,4 +63,4 @@ The application has to draw a translucent background, or it hides the glass. In 
 
 ## License
 
-[MIT](LICENSE). The patches modify Umbriel and umbrielfx, which carry their own MIT notices, included in the same file.
+[MIT](LICENSE), the same as Umbriel. The changes to umbrielfx, a fork of SceneFX and wlroots, fall under [its own MIT notice](LICENSE.umbrielfx).

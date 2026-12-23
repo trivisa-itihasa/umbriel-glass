@@ -59,7 +59,7 @@ install_fork() {
   mv "$prefix/launch.new" "$prefix/launch"
 }
 
-enable() {
+enable_session() {
   [ -x /usr/bin/umbriel ] || die "the packaged Umbriel is not installed at /usr/bin/umbriel"
   [ -f "$config_home/umbriel/config.toml" ] || die "$config_home/umbriel/config.toml does not exist"
   need systemctl
@@ -72,7 +72,7 @@ enable() {
   echo "The patched Umbriel starts at the next login. Undo with: $0 disable"
 }
 
-disable() {
+disable_session() {
   rm -f "$dropin"
   rmdir "$(dirname -- "$dropin")" 2>/dev/null || :
   systemctl --user daemon-reload
@@ -98,8 +98,8 @@ case ${1:-} in
   fetch) fetch ;;
   build) build ;;
   demo) demo ;;
-  enable) enable ;;
-  disable) disable ;;
+  enable) enable_session ;;
+  disable) disable_session ;;
   noctalia-on)
     mkdir -p "$(dirname -- "$noctalia")"
     cp "$here/config/noctalia-glass.toml" "$noctalia"
