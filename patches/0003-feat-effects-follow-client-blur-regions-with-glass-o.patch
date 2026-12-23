@@ -19,11 +19,11 @@ Subject: [PATCH] feat(effects): follow client blur regions with glass on shell
  .../internal/render/fx_renderer/shaders.h     |   1 +
  umbrielfx/render/fx_renderer/fx_pass.c        | 118 ++++++++++++-
  umbrielfx/render/fx_renderer/shaders.c        |   4 +
- .../render/fx_renderer/shaders/blur2.frag     |  84 ++++++---
+ .../render/fx_renderer/shaders/blur2.frag     |  39 +++-
  umbrielfx/tests/glass.c                       |  57 ++++++
  umbrielfx/types/scene/fx_nodes.c              |  14 ++
  umbrielfx/types/scene/render_fx_nodes.c       |   2 +
- 18 files changed, 631 insertions(+), 32 deletions(-)
+ 18 files changed, 606 insertions(+), 12 deletions(-)
  create mode 100644 src/scene/glass_shape.cpp
  create mode 100644 src/scene/glass_shape.h
  create mode 100644 tests/unit/glass_shape.cpp
@@ -736,51 +736,37 @@ index 09ef6f4..5babee7 100644
  }
  
 diff --git a/umbrielfx/render/fx_renderer/shaders/blur2.frag b/umbrielfx/render/fx_renderer/shaders/blur2.frag
-index 5506ab6..d185a77 100644
+index 0fd1bf8..59a57a8 100644
 --- a/umbrielfx/render/fx_renderer/shaders/blur2.frag
 +++ b/umbrielfx/render/fx_renderer/shaders/blur2.frag
-@@ -250,28 +250,65 @@ uniform vec4 glass_lens;  // refraction, bezel, dispersion, highlight
+@@ -250,6 +250,11 @@ uniform vec4 glass_lens;  // refraction, bezel, dispersion, highlight
  uniform vec4 glass_tint;  // unpremultiplied, encoded
  uniform vec3 glass_light; // direction, rim width
  
--float rounded_rect_distance(
--    vec2 size, vec2 position, float radius_tl, float radius_tr, float radius_bl, float radius_br
--);
--
--// The outward edge normal in xy and the bezel slope in z: 1 at the edge, 0 on the flat interior.
--vec3 glass_surface() {
 +uniform mat3 glass_local; // buffer pixels to the space of the lengths above, by rotation and mirroring only
 +uniform vec4 glass_body;  // glass_box before its open edges moved out
 +uniform vec4 glass_flare; // the two radii along the flared edge; edge: 1 top, 2 bottom, 3 left, 4 right
 +uniform bool glass_mask;
 +
-+float umbriel_rounded_rect_distance(vec2 p, vec2 half_size, float r);
-+
-+struct Glass {
-+  vec2 normal; // outward at the nearest edge
-+  float slope; // 1 at the edge, 0 on the flat interior
-+  float dist;  // signed, negative inside
-+};
-+
-+Glass glass_surface() {
-+  Glass glass;
+ float umbriel_rounded_rect_distance(vec2 p, vec2 half_size, float r);
+ 
+ #define GLASS_CORNER_GROWTH 0.5
+@@ -262,9 +267,10 @@ struct Glass {
+ 
+ Glass glass_surface() {
+   Glass glass;
 +  vec2 pos = (glass_local * vec3(gl_FragCoord.xy, 1.0)).xy;
-+  float bezel = glass_lens.y;
+   float bezel = glass_lens.y;
    vec2 half_size = glass_box.zw * 0.5;
 -  vec2 p = gl_FragCoord.xy - glass_box.xy - half_size;
 +  vec2 p = pos - glass_box.xy - half_size;
    vec2 row = p.y < 0.0 ? glass_radii.xy : glass_radii.zw;
    float corner = min(p.x < 0.0 ? row.x : row.y, min(half_size.x, half_size.y));
-   // A corner at least as round as the bezel is wide leaves no crease where the edges meet.
--  float r = max(corner, glass_lens.y);
-+  float r = max(corner, bezel);
-   vec2 q = max(abs(p) - half_size + r, 0.0);
-   float len = length(q);
--  float s = 1.0 - clamp((r - len) / glass_lens.y, 0.0, 1.0);
--  return vec3(len > 0.0 ? q / len * sign(p) : vec2(0.0), s);
-+  glass.normal = len > 0.0 ? q / len * sign(p) : vec2(0.0);
-+  glass.slope = 1.0 - clamp((r - len) / bezel, 0.0, 1.0);
-+  glass.dist = umbriel_rounded_rect_distance(p, half_size, corner);
+   glass.dist = umbriel_rounded_rect_distance(p, half_size, corner);
+@@ -292,13 +298,37 @@ Glass glass_surface() {
+   depth = mix(-glass.dist, depth, smoothstep(0.0, max(corner, 1.0), depth));
+   glass.normal = n * sign(p);
+   glass.slope = 1.0 - clamp(depth / bezel, 0.0, 1.0);
 +
 +  if (glass_flare.z > 0.0) {
 +    // Beside the flared edge the outline is an arc centered outside the body.
@@ -804,60 +790,19 @@ index 5506ab6..d185a77 100644
 +      glass.dist = flare - reach;
 +    }
 +  }
-+  return glass;
+   return glass;
  }
  
--vec4 glass_refract(vec2 uv, vec3 surface) {
-+vec4 glass_refract(vec2 uv, Glass glass) {
+ vec4 glass_refract(vec2 uv, Glass glass) {
    // One buffer pixel is two half pixels of the half-resolution level.
--  float curve = 1.0 - sqrt(max(1.0 - surface.z * surface.z, 0.0));
--  vec2 shift = -surface.xy * glass_lens.x * curve * halfpixel * 2.0;
-+  float curve = 1.0 - sqrt(max(1.0 - glass.slope * glass.slope, 0.0));
+   float curve = 1.0 - sqrt(max(1.0 - glass.slope * glass.slope, 0.0));
+-  vec2 shift = -glass.normal * glass_lens.x * curve * halfpixel * 2.0;
 +  vec2 local = -glass.normal * glass_lens.x * curve;
 +  vec2 shift = vec2(dot(glass_local[0].xy, local), dot(glass_local[1].xy, local)) * halfpixel * 2.0;
    vec4 color = upsample(uv + shift);
    if (curve > 0.0 && glass_lens.z > 0.0) {
      color.r = upsample(uv + shift * (1.0 - glass_lens.z)).r;
-@@ -280,14 +317,12 @@ vec4 glass_refract(vec2 uv, vec3 surface) {
-   return color;
- }
- 
--vec3 glass_shade(vec3 color, float color_alpha, vec3 surface) {
--  float dist =
--      rounded_rect_distance(glass_box.zw, glass_box.xy, glass_radii.x, glass_radii.y, glass_radii.z, glass_radii.w);
--  float rim = smoothstep(-glass_light.z, 0.0, dist);
--  float facing = dot(surface.xy, glass_light.xy);
-+vec3 glass_shade(vec3 color, float color_alpha, Glass glass) {
-+  float rim = smoothstep(-glass_light.z, 0.0, glass.dist);
-+  float facing = dot(glass.normal, glass_light.xy);
-   // The far edge catches light that crossed the glass.
-   float lit = facing * facing * (facing > 0.0 ? 1.0 : 0.5);
--  float glow = surface.z * surface.z * surface.z * max(facing, 0.0);
-+  float glow = glass.slope * glass.slope * glass.slope * max(facing, 0.0);
-   float light = glass_lens.w * clamp(rim * (0.2 + 0.8 * lit) + 0.2 * glow, 0.0, 1.0);
-   color = mix(color, glass_tint.rgb * color_alpha, glass_tint.a);
-   return mix(color, vec3(color_alpha), light);
-@@ -301,8 +336,8 @@ void main() {
-   vec2 uv = v_texcoord / 2.0;
- 
- #if GLASS
--  vec3 surface = glass_surface();
--  vec4 color = glass_refract(uv, surface);
-+  Glass glass = glass_surface();
-+  vec4 color = glass_refract(uv, glass);
- #else
-   vec4 color = upsample(uv);
- #endif
-@@ -320,7 +355,7 @@ void main() {
-   color = brightnessMatrix() * contrastMatrix() * saturationMatrix() * color;
-   color.xyz += noiseAmount(v_texcoord);
- #if GLASS
--  color.rgb = glass_shade(color.rgb, color_alpha, surface);
-+  color.rgb = glass_shade(color.rgb, color_alpha, glass);
- #endif
-   if (linear == TRANSFER_FUNCTION_GAMMA22 && color_alpha != 0.0) {
-     color.rgb = pow(max(color.rgb / color_alpha, vec3(0.0)), vec3(2.2)) * color_alpha;
-@@ -341,6 +376,11 @@ void main() {
+@@ -366,6 +396,11 @@ void main() {
        clip_radius_bottom_right
    );
    gl_FragColor = color * alpha * quad_corner_alpha * clip_corner_alpha;
@@ -870,10 +815,10 @@ index 5506ab6..d185a77 100644
    gl_FragColor = shell_pixel(color) * alpha;
  #else
 diff --git a/umbrielfx/tests/glass.c b/umbrielfx/tests/glass.c
-index 87096b6..70dac84 100644
+index 59c5e37..9f5e8eb 100644
 --- a/umbrielfx/tests/glass.c
 +++ b/umbrielfx/tests/glass.c
-@@ -173,6 +173,62 @@ static bool clear_is_sharp(struct stage* s) {
+@@ -186,6 +186,62 @@ static bool clear_is_sharp(struct stage* s) {
    return ok;
  }
  
@@ -936,7 +881,7 @@ index 87096b6..70dac84 100644
  static void preview(void) {
    printf("P6\n%d %d\n255\n", W, H);
    for (int y = 0; y < H; y++) {
-@@ -217,6 +273,7 @@ static bool run(struct fixture* f, bool want_preview) {
+@@ -230,6 +286,7 @@ static bool run(struct fixture* f, bool want_preview) {
    bool ok = optics(&s);
    ok = reaches(&s) && ok;
    ok = clear_is_sharp(&s) && ok;

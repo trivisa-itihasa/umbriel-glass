@@ -501,10 +501,10 @@ index 70f5844..82f208f 100644
      // Render the blur into its own buffer
      struct fx_render_blur_pass_options blur_options = *fx_options;
 diff --git a/umbrielfx/tests/glass.c b/umbrielfx/tests/glass.c
-index 0feaa19..87096b6 100644
+index 57c6c14..59c5e37 100644
 --- a/umbrielfx/tests/glass.c
 +++ b/umbrielfx/tests/glass.c
-@@ -155,6 +155,24 @@ static bool linear_matches(struct stage* s) {
+@@ -168,6 +168,24 @@ static bool linear_matches(struct stage* s) {
    return ok;
  }
  
@@ -518,7 +518,7 @@ index 0feaa19..87096b6 100644
 +  wlr_scene_blur_set_strength(s->blur, 0);
 +  wlr_scene_blur_set_glass(s->blur, &lens);
 +  ok = draw_whole(s) && ok;
-+  ok = check(differing(151, 131, 449, 269, 0) == 0, "clear glass keeps the interior sharp") && ok;
++  ok = check(differing_inside() == 0, "clear glass keeps the interior sharp") && ok;
 +  ok = check(differing(120, 180, 150, 220, 40) > 100, "clear glass refracts at the bezel") && ok;
 +  // Ten pixels in, the bezel curve is 1 - sqrt(5) / 3, so the lens shows what lies 10.2 pixels further in.
 +  ok = check(memcmp(pixels[200][130], reference[200][140], 4) == 0, "clear glass displaces by the lens curve") && ok;
@@ -529,7 +529,7 @@ index 0feaa19..87096b6 100644
  static void preview(void) {
    printf("P6\n%d %d\n255\n", W, H);
    for (int y = 0; y < H; y++) {
-@@ -198,8 +216,11 @@ static bool run(struct fixture* f, bool want_preview) {
+@@ -211,8 +229,11 @@ static bool run(struct fixture* f, bool want_preview) {
  
    bool ok = optics(&s);
    ok = reaches(&s) && ok;
@@ -542,7 +542,7 @@ index 0feaa19..87096b6 100644
      wlr_scene_blur_set_should_only_blur_bottom_layer(s.blur, optimized);
      for (int inward = 0; inward < 2; inward++) {
        const struct fx_glass glass = {
-@@ -215,8 +236,11 @@ static bool run(struct fixture* f, bool want_preview) {
+@@ -228,8 +249,11 @@ static bool run(struct fixture* f, bool want_preview) {
          output->transform = scaled ? WL_OUTPUT_TRANSFORM_180 : WL_OUTPUT_TRANSFORM_NORMAL;
          char name[64];
          snprintf(

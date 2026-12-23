@@ -3,12 +3,15 @@ From: trivisa-itihasa <trivisa.itihasa@gmail.com>
 Date: Wed, 23 Dec 2026 00:58:47 +0900
 Subject: [PATCH] feat(effects): add refractive glass to native blur
 
+Contours of the lens start as the outline itself and get rounder with depth. A
+bezel wider than the corner radius therefore stays on the window's corner.
+
 Visibility updates also visit glass that reads beyond the changed area, so an opaque
 client does not cull the backdrop that the title bar next to it refracts.
 
 Title bar glass is drawn before the content's glass, so neither refracts the other.
 ---
- docs/user/appearance.md                       |  31 +++
+ docs/user/appearance.md                       |  31 ++
  docs/user/layer-rules.md                      |   2 +
  docs/user/window-rules-appearance.md          |   1 +
  examples/config.toml                          |   8 +
@@ -35,14 +38,14 @@ Title bar glass is drawn before the content's glass, so neither refracts the oth
  umbrielfx/render/fx_renderer/fx_pass.c        |  40 ++-
  umbrielfx/render/fx_renderer/fx_renderer.c    |   5 +
  umbrielfx/render/fx_renderer/shaders.c        |  30 +-
- .../render/fx_renderer/shaders/blur2.frag     |  81 +++++-
- umbrielfx/tests/glass.c                       | 258 ++++++++++++++++++
+ .../render/fx_renderer/shaders/blur2.frag     | 106 ++++++-
+ umbrielfx/tests/glass.c                       | 271 ++++++++++++++++++
  umbrielfx/types/fx/blur_data.c                |   8 +-
  umbrielfx/types/scene/blur_damage.c           |   2 +
  umbrielfx/types/scene/fx_nodes.c              |  18 ++
  umbrielfx/types/scene/render_fx_nodes.c       |  13 +-
- umbrielfx/types/scene/wlr_scene.c             |  93 ++++++-
- 34 files changed, 837 insertions(+), 38 deletions(-)
+ umbrielfx/types/scene/wlr_scene.c             |  93 +++++-
+ 34 files changed, 875 insertions(+), 38 deletions(-)
  create mode 100644 tests/harness/checks/render/glass.sh
  create mode 100644 umbrielfx/tests/glass.c
 
@@ -948,7 +951,7 @@ index 0532242..09ef6f4 100644
    }
    GLuint program = shader->composite.blur.base.program;
 diff --git a/umbrielfx/render/fx_renderer/shaders/blur2.frag b/umbrielfx/render/fx_renderer/shaders/blur2.frag
-index 9c06ae4..5506ab6 100644
+index 9c06ae4..0fd1bf8 100644
 --- a/umbrielfx/render/fx_renderer/shaders/blur2.frag
 +++ b/umbrielfx/render/fx_renderer/shaders/blur2.frag
 @@ -1,8 +1,9 @@
@@ -976,7 +979,7 @@ index 9c06ae4..5506ab6 100644
    vec4 sum = sample_texel(uv + vec2(-halfpixel.x * 2.0, 0.0) * radius);
  
    sum += sample_texel(uv + vec2(-halfpixel.x, halfpixel.y) * radius) * 2.0;
-@@ -243,7 +239,73 @@ void main() {
+@@ -243,7 +239,98 @@ void main() {
    sum += sample_texel(uv + vec2(0.0, -halfpixel.y * 2.0) * radius);
    sum += sample_texel(uv + vec2(-halfpixel.x, -halfpixel.y) * radius) * 2.0;
  
@@ -992,28 +995,55 @@ index 9c06ae4..5506ab6 100644
 +uniform vec4 glass_tint;  // unpremultiplied, encoded
 +uniform vec3 glass_light; // direction, rim width
 +
-+float rounded_rect_distance(
-+    vec2 size, vec2 position, float radius_tl, float radius_tr, float radius_bl, float radius_br
-+);
++float umbriel_rounded_rect_distance(vec2 p, vec2 half_size, float r);
 +
-+// The outward edge normal in xy and the bezel slope in z: 1 at the edge, 0 on the flat interior.
-+vec3 glass_surface() {
++#define GLASS_CORNER_GROWTH 0.5
++
++struct Glass {
++  vec2 normal; // outward at the nearest edge
++  float slope; // 1 at the edge, 0 on the flat interior
++  float dist;  // signed, negative inside
++};
++
++Glass glass_surface() {
++  Glass glass;
++  float bezel = glass_lens.y;
 +  vec2 half_size = glass_box.zw * 0.5;
 +  vec2 p = gl_FragCoord.xy - glass_box.xy - half_size;
 +  vec2 row = p.y < 0.0 ? glass_radii.xy : glass_radii.zw;
 +  float corner = min(p.x < 0.0 ? row.x : row.y, min(half_size.x, half_size.y));
-+  // A corner at least as round as the bezel is wide leaves no crease where the edges meet.
-+  float r = max(corner, glass_lens.y);
-+  vec2 q = max(abs(p) - half_size + r, 0.0);
-+  float len = length(q);
-+  float s = 1.0 - clamp((r - len) / glass_lens.y, 0.0, 1.0);
-+  return vec3(len > 0.0 ? q / len * sign(p) : vec2(0.0), s);
++  glass.dist = umbriel_rounded_rect_distance(p, half_size, corner);
++
++  // The contour at depth d is the outline inset by d. It has the window's own corner at the edge, and its corner radius
++  // grows by `grow` per pixel of depth, so no crease forms where the edges meet. Large corners limit the growth, down to
++  // the concentric contours of a pill.
++  float grow = clamp((min(half_size.x, half_size.y) - corner) / bezel - 1.0, -1.0, GLASS_CORNER_GROWTH);
++  float move = 1.0 + grow;
++  vec2 inset = half_size - abs(p);
++  float depth = min(inset.x, inset.y);
++  vec2 n = inset.x < inset.y ? vec2(1.0, 0.0) : vec2(0.0, 1.0);
++  if (max(inset.x, inset.y) < corner + move * max(depth, 0.0)) {
++    // On the arc: length(move * d + v) = corner + grow * d.
++    vec2 v = corner - inset;
++    float a = 2.0 * move * move - grow * grow;
++    float b = move * (v.x + v.y) - grow * corner;
++    float c = dot(v, v) - corner * corner;
++    float root = sqrt(max(b * b - a * c, 0.0));
++    depth = b > 0.0 ? -c / (b + root) : (root - b) / a;
++    n = move * depth + v;
++    n /= max(length(n), 0.001);
++  }
++  // Smooth corners are not quite arcs, so the edge itself follows the exact outline.
++  depth = mix(-glass.dist, depth, smoothstep(0.0, max(corner, 1.0), depth));
++  glass.normal = n * sign(p);
++  glass.slope = 1.0 - clamp(depth / bezel, 0.0, 1.0);
++  return glass;
 +}
 +
-+vec4 glass_refract(vec2 uv, vec3 surface) {
++vec4 glass_refract(vec2 uv, Glass glass) {
 +  // One buffer pixel is two half pixels of the half-resolution level.
-+  float curve = 1.0 - sqrt(max(1.0 - surface.z * surface.z, 0.0));
-+  vec2 shift = -surface.xy * glass_lens.x * curve * halfpixel * 2.0;
++  float curve = 1.0 - sqrt(max(1.0 - glass.slope * glass.slope, 0.0));
++  vec2 shift = -glass.normal * glass_lens.x * curve * halfpixel * 2.0;
 +  vec4 color = upsample(uv + shift);
 +  if (curve > 0.0 && glass_lens.z > 0.0) {
 +    color.r = upsample(uv + shift * (1.0 - glass_lens.z)).r;
@@ -1022,14 +1052,12 @@ index 9c06ae4..5506ab6 100644
 +  return color;
 +}
 +
-+vec3 glass_shade(vec3 color, float color_alpha, vec3 surface) {
-+  float dist =
-+      rounded_rect_distance(glass_box.zw, glass_box.xy, glass_radii.x, glass_radii.y, glass_radii.z, glass_radii.w);
-+  float rim = smoothstep(-glass_light.z, 0.0, dist);
-+  float facing = dot(surface.xy, glass_light.xy);
++vec3 glass_shade(vec3 color, float color_alpha, Glass glass) {
++  float rim = smoothstep(-glass_light.z, 0.0, glass.dist);
++  float facing = dot(glass.normal, glass_light.xy);
 +  // The far edge catches light that crossed the glass.
 +  float lit = facing * facing * (facing > 0.0 ? 1.0 : 0.5);
-+  float glow = surface.z * surface.z * surface.z * max(facing, 0.0);
++  float glow = glass.slope * glass.slope * glass.slope * max(facing, 0.0);
 +  float light = glass_lens.w * clamp(rim * (0.2 + 0.8 * lit) + 0.2 * glow, 0.0, 1.0);
 +  color = mix(color, glass_tint.rgb * color_alpha, glass_tint.a);
 +  return mix(color, vec3(color_alpha), light);
@@ -1043,30 +1071,30 @@ index 9c06ae4..5506ab6 100644
 +  vec2 uv = v_texcoord / 2.0;
 +
 +#if GLASS
-+  vec3 surface = glass_surface();
-+  vec4 color = glass_refract(uv, surface);
++  Glass glass = glass_surface();
++  vec4 color = glass_refract(uv, glass);
 +#else
 +  vec4 color = upsample(uv);
 +#endif
  
  #if EFFECTS
    float color_alpha = color.a;
-@@ -257,6 +319,9 @@ void main() {
+@@ -257,6 +344,9 @@ void main() {
    // Do *not* transpose the combined matrix when multiplying
    color = brightnessMatrix() * contrastMatrix() * saturationMatrix() * color;
    color.xyz += noiseAmount(v_texcoord);
 +#if GLASS
-+  color.rgb = glass_shade(color.rgb, color_alpha, surface);
++  color.rgb = glass_shade(color.rgb, color_alpha, glass);
 +#endif
    if (linear == TRANSFER_FUNCTION_GAMMA22 && color_alpha != 0.0) {
      color.rgb = pow(max(color.rgb / color_alpha, vec3(0.0)), vec3(2.2)) * color_alpha;
    } else if (linear == TRANSFER_FUNCTION_SRGB && color_alpha != 0.0) {
 diff --git a/umbrielfx/tests/glass.c b/umbrielfx/tests/glass.c
 new file mode 100644
-index 0000000..0feaa19
+index 0000000..57c6c14
 --- /dev/null
 +++ b/umbrielfx/tests/glass.c
-@@ -0,0 +1,258 @@
+@@ -0,0 +1,271 @@
 +// Glass over live and optimized blur: optics, and partial repaints that must match full ones.
 +#include "render_fixture.h"
 +#include "types/wlr_scene.h"
@@ -1148,6 +1176,11 @@ index 0000000..0feaa19
 +  return ok;
 +}
 +
++// The interior past a bezel of 30, whose corners are rounder than the window's.
++static int differing_inside(void) {
++  return differing(190, 131, 410, 269, 0) + differing(151, 170, 190, 230, 0) + differing(410, 170, 449, 230, 0);
++}
++
 +static bool optics(struct stage* s) {
 +  const struct fx_glass clear = {.bezel = 30};
 +  const struct fx_glass lens = {.refraction = 40, .bezel = 30};
@@ -1162,13 +1195,21 @@ index 0000000..0feaa19
 +
 +  wlr_scene_blur_set_glass(s->blur, &lens);
 +  ok = draw(s, false) && ok;
-+  ok = check(differing(160, 130, 440, 270, 0) == 0, "the flat interior does not refract") && ok;
++  ok = check(differing_inside() == 0, "the flat interior does not refract") && ok;
 +  ok = check(differing(120, 180, 150, 220, 0) > 100, "the bezel refracts") && ok;
 +  ok = check(differing(0, 0, W, 100, 0) == 0 && differing(0, 100, 120, H, 0) == 0, "no ink outside the glass") && ok;
 +
 +  wlr_scene_blur_set_glass(s->blur, &lit);
 +  ok = draw(s, false) && ok;
 +  ok = check(pixels[108][128][1] > pixels[108][471][1], "light falls on the top left corner") && ok;
++
++  // A bezel much wider than the corner still starts at the corner: here the light has faded to s = 0.8.
++  const struct fx_glass wide = {.bezel = 40, .highlight = 1, .tint = {0, 0, 0, 1}};
++  wlr_scene_blur_set_corner_radius(s->blur, 10);
++  wlr_scene_blur_set_glass(s->blur, &wide);
++  ok = draw(s, false) && ok;
++  ok = check(pixels[112][132][1] > 15 && pixels[112][132][1] < 35, "the lens follows a small corner") && ok;
++  wlr_scene_blur_set_corner_radius(s->blur, 24);
 +
 +  wlr_scene_blur_set_glass(s->blur, &tinted);
 +  ok = draw(s, false) && ok;

@@ -14,7 +14,7 @@ The native blur shrinks and enlarges the backdrop in several passes. Its last pa
 4. samples red and blue at slightly different displacements
 5. blends the tint and the edge light
 
-The normal uses a corner radius at least as large as the bezel, which avoids a crease where two edges meet. Tint and light blend in encoded color, so output composed in linear light keeps the same look.
+Lines of equal depth start as the exact outline, so the lens meets the corner of the window whatever the bezel. Their corner radius grows with depth, which avoids a crease where two edges meet. Tint and light blend in encoded color, so output composed in linear light keeps the same look.
 
 Clear glass skips the blur passes and samples a full-resolution copy of the backdrop.
 
