@@ -1,0 +1,34 @@
+# Glass settings for the forked Umbriel. The regular config.toml is included first and stays untouched, so the
+# packaged Umbriel never sees the keys it does not know. Saved changes to either file apply at once.
+[include]
+files = ["config.toml"]
+
+[appearance.glass]
+refraction = 70    # how far the edge bends the backdrop
+bezel = 44         # width of the curved edge
+dispersion = 0.08  # colored fringe; 0 turns it off
+highlight = 0.8    # light on the edge
+tint = "#FFFFFF08"
+
+# Title bars need a thin background for the glass to show.
+[colors.title_bar]
+background = "#29293338"
+background_unfocused = "#1A1A1F38"
+
+# Every window: glass behind translucent content and title bars. Set blur = true for frosted glass.
+[[window_rule]]
+glass = true
+blur = false
+blur_ignore_alpha = 0.05
+
+# A fully transparent terminal background still gets glass.
+[[window_rule]]
+match.app_id = "^kitty$"
+blur_ignore_alpha = 0.0
+
+[[layer_rule]]
+match.namespace = "^noctalia-(bar-[^\"]+|notification|dock|panel|attached-panel|osd)$"
+glass = true
+blur = false
+blur_optimized = false
+blur_ignore_alpha = 0.0

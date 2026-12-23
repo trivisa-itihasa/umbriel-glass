@@ -1,0 +1,28 @@
+# A nested session for `./glass demo`. Edits apply while it runs.
+[general]
+autostart = []
+
+[appearance]
+prefer_no_csd = true
+border_width = 0
+outer_border_width = 0
+corner_radius = 36
+
+[appearance.title_bar]
+mode = "off"
+
+[appearance.glass]
+refraction = 70
+bezel = 44
+dispersion = 0.08
+highlight = 0.8
+tint = "#FFFFFF08"
+
+[[window_rule]]
+match.app_id = "^glass-demo$"
+glass = true
+blur = false
+blur_ignore_alpha = 0.0
+blur_client_requests = false
+default_floating = true
+default_floating_size_px = { width = 720, height = 440 }

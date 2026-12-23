@@ -1,0 +1,448 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: trivisa-itihasa <trivisa.itihasa@gmail.com>
+Date: Wed, 23 Dec 2026 01:10:59 +0900
+Subject: [PATCH] feat(effects): refract the sharp backdrop when glass has no
+ blur
+
+---
+ docs/user/appearance.md                       |  5 +-
+ docs/user/layer-rules.md                      |  2 +-
+ docs/user/window-rules-appearance.md          |  2 +-
+ src/layer/layer_surface.cpp                   |  4 +-
+ src/scene/ssd_frame.cpp                       | 10 ++--
+ src/scene/surface_blur.cpp                    |  8 +--
+ src/scene/surface_blur.h                      |  2 +
+ src/view/decoration.cpp                       |  3 +-
+ src/view/view_rules.cpp                       |  2 +-
+ umbrielfx/include/umbrielfx/types/wlr_scene.h |  4 +-
+ umbrielfx/internal/types/scene/render.h       |  2 +
+ umbrielfx/render/fx_renderer/fx_pass.c        | 51 +++++++++++++++----
+ umbrielfx/tests/glass.c                       | 30 +++++++++--
+ umbrielfx/types/scene/fx_nodes.c              |  6 ++-
+ umbrielfx/types/scene/wlr_scene.c             |  8 +--
+ 15 files changed, 107 insertions(+), 32 deletions(-)
+
+diff --git a/docs/user/appearance.md b/docs/user/appearance.md
+index 0df0e749..c4a45e89 100644
+--- a/docs/user/appearance.md
++++ b/docs/user/appearance.md
+@@ -133,7 +133,7 @@ saturation = 1.1
+ 
+ ### Glass
+ 
+-Glass bends the blurred backdrop at the edges of a surface, separates its colors slightly, and lights the rim. Turn it on per surface with `glass = true` in a [window rule](window-rules-appearance.md) or [layer rule](layer-rules.md); the surface also needs blur.
++Glass bends the blurred backdrop at the edges of a surface, separates its colors slightly, and lights the rim. Turn it on per surface with `glass = true` in a [window rule](window-rules-appearance.md) or [layer rule](layer-rules.md). With `blur = true` the glass is frosted; without it the glass is clear and refracts the sharp, live backdrop.
+ 
+ ```toml
+ [appearance.glass]
+@@ -158,7 +158,8 @@ glass = true
+ | `highlight`  | `0.5`       | Strength of the edge light, 0.0 to 1.0.                                                                                                                   |
+ | `tint`       | `#FFFFFF0F` | Color laid over the backdrop; its alpha sets the strength.                                                                                                |
+ 
+-- Glass uses the `[appearance.blur]` settings. Lower `passes` and `radius` for clearer glass.
++- Glass needs `[appearance.blur] enabled = true`, even when it is clear. Frosted glass uses the other blur settings too.
++- The application must draw a transparent background, or it hides the glass; in kitty, set `background_opacity`. Set `blur_ignore_alpha = 0.0` on the window rule when that opacity is below `0.4`.
+ - A larger `refraction` repaints more of the screen when something behind live glass changes. Optimized blur avoids that and refracts the wallpaper only.
+ - A `backdrop_effect` replaces glass. Popups and surfaces using Umbriel's shell material protocol draw without it.
+ 
+diff --git a/docs/user/layer-rules.md b/docs/user/layer-rules.md
+index e80b5a23..2a0d590f 100644
+--- a/docs/user/layer-rules.md
++++ b/docs/user/layer-rules.md
+@@ -31,7 +31,7 @@ Selectors are optional: a rule without them matches every layer surface, and eve
+ | `blur_popups`       | bool  | Enable/disable blur for descendant XDG popups.                                                                            |
+ | `blur_ignore_alpha` | float | Skip blur below an alpha threshold.                                                                                       |
+ | `blur_optimized`    | bool  | Override the global optimized-blur choice.                                                                                |
+-| `glass`             | bool  | Draw the layer surface's blur as [glass](appearance.md#glass).                                                            |
++| `glass`             | bool  | Draw [glass](appearance.md#glass) behind the layer surface: frosted with `blur`, clear without it.                        |
+ | `corner_radius`     | int   | Round the blur to match the corners the surface draws, `0`–`1000` logical pixels, default `0`.                            |
+ | `block_capture`     | bool  | Leave the surface out of screenshots and recordings; see [Hide a layer from screenshots](#hide-a-layer-from-screenshots). |
+ 
+diff --git a/docs/user/window-rules-appearance.md b/docs/user/window-rules-appearance.md
+index c5fca150..acca78da 100644
+--- a/docs/user/window-rules-appearance.md
++++ b/docs/user/window-rules-appearance.md
+@@ -20,7 +20,7 @@ blur = true
+ | `blur_client_requests` | global  | Honor client blur requests for the window and its popups; overrides `appearance.blur.client_requests`. |
+ | `blur_ignore_alpha`    | `0.4`   | Skip blur where the content is more transparent than this, 0.0 to 1.0.                                 |
+ | `blur_optimized`       | global  | Override `appearance.blur.optimized`.                                                                  |
+-| `glass`                | off     | Draw the window's blur as [glass](appearance.md#glass).                                                |
++| `glass`                | off     | Draw [glass](appearance.md#glass) behind the window: frosted with `blur`, clear without it.            |
+ | `dim_behind`           | `0.0`   | Darken what is below the window on its output, 0.0 to 1.0. See [Dim behind](#dim-behind).              |
+ 
+ ### Client blur requests
+diff --git a/src/layer/layer_surface.cpp b/src/layer/layer_surface.cpp
+index d9bae75b..a3ec32e4 100644
+--- a/src/layer/layer_surface.cpp
++++ b/src/layer/layer_surface.cpp
+@@ -377,10 +377,11 @@ namespace umbriel {
+   SurfaceBlurOptions LayerSurface::blurOptions() const {
+     return SurfaceBlurOptions{
+         .ignoreAlpha = static_cast<float>(m_rule.ignoreAlpha.value_or(0.0)),
+-        .enabled = m_rule.blur.value_or(false),
++        .enabled = m_rule.blur.value_or(false) || m_rule.glass.value_or(false),
+         .optimized = m_rule.optimized,
+         .backdropEffect = {},
+         .glass = m_rule.glass.value_or(false),
++        .clear = !m_rule.blur.value_or(false),
+     };
+   }
+ 
+@@ -447,6 +448,7 @@ namespace umbriel {
+     const pixman_region32_t* clientRegion = nullptr;
+     if (config().appearance.blur.clientRequests && shellMaterial::alphaBlur(m_layerSurface->surface)) {
+       options.enabled = true;
++      options.clear = options.clear && options.glass;
+       options.optimized = false;
+       // Zero disables the renderer's stencil. Keep even the faintest nonzero 8-bit alpha.
+       options.ignoreAlpha = std::max(options.ignoreAlpha, 0.5F / 255.0F);
+diff --git a/src/scene/ssd_frame.cpp b/src/scene/ssd_frame.cpp
+index 45be49e6..9b8fbadd 100644
+--- a/src/scene/ssd_frame.cpp
++++ b/src/scene/ssd_frame.cpp
+@@ -211,7 +211,10 @@ namespace umbriel {
+       wlr_scene_node_set_animation(&m_blur->node, FX_SLOT_WINDOW, backdrop, &parameters);
+       m_backdrop = backdrop;
+     }
+-    wlr_scene_blur_set_strength(m_blur, cfg.enabled && m_blurOptions.enabled.value_or(false) ? 1.0F : 0.0F);
++    const bool blurred = cfg.enabled && m_blurOptions.enabled.value_or(false);
++    const bool glass = blurred && m_blurOptions.glass && backdrop == nullptr;
++    const bool clear = glass && m_blurOptions.clear;
++    wlr_scene_blur_set_strength(m_blur, blurred && !clear ? 1.0F : 0.0F);
+     wlr_scene_node_set_enabled(&m_blur->node, true);
+     wlr_scene_node_set_position(
+         &m_blur->node, m_tree->node.x + m_background->node.x, m_tree->node.y + m_background->node.y
+@@ -220,9 +223,9 @@ namespace umbriel {
+     wlr_scene_blur_set_corner_radii(m_blur, m_background->corners);
+     wlr_scene_blur_set_clipped_region(m_blur, m_background->clipped_region);
+     wlr_scene_blur_set_should_only_blur_bottom_layer(
+-        m_blur, backdrop == nullptr && m_blurOptions.optimized.value_or(cfg.optimized) && !m_blurLive
++        m_blur, backdrop == nullptr && !clear && m_blurOptions.optimized.value_or(cfg.optimized) && !m_blurLive
+     );
+-    setBlurGlass(m_blur, m_blurOptions.glass && backdrop == nullptr);
++    setBlurGlass(m_blur, glass);
+     wlr_scene_blur_set_alpha(m_blur, m_blurAlpha);
+   }
+ 
+@@ -487,6 +490,7 @@ namespace umbriel {
+         wlr_scene_node_lower_to_bottom(&copy->node);
+         wlr_scene_blur_set_corner_radii(copy, m_blur->corners);
+         wlr_scene_blur_set_clipped_region(copy, m_blur->clipped_region);
++        wlr_scene_blur_set_strength(copy, m_blur->strength);
+         wlr_scene_blur_set_glass(copy, m_blur->has_glass ? &m_blur->glass : nullptr);
+         wlr_scene_blur_set_alpha(copy, m_blur->alpha);
+         wlr_scene_blur_set_should_only_blur_bottom_layer(copy, m_blur->should_only_blur_bottom_layer);
+diff --git a/src/scene/surface_blur.cpp b/src/scene/surface_blur.cpp
+index 78150336..02760784 100644
+--- a/src/scene/surface_blur.cpp
++++ b/src/scene/surface_blur.cpp
+@@ -185,11 +185,13 @@ namespace umbriel {
+       wlr_scene_node_set_animation(&m_node->node, FX_SLOT_WINDOW, backdrop, &parameters);
+       m_backdrop = backdrop;
+     }
+-    wlr_scene_blur_set_strength(m_node, blur ? 1.0F : 0.0F);
+-    m_optimized = backdrop == nullptr && options.optimized.value_or(cfg.optimized);
++    const bool glass = options.glass && blur && backdrop == nullptr;
++    const bool clear = glass && options.clear;
++    wlr_scene_blur_set_strength(m_node, blur && !clear ? 1.0F : 0.0F);
++    m_optimized = backdrop == nullptr && !clear && options.optimized.value_or(cfg.optimized);
+     wlr_scene_blur_set_should_only_blur_bottom_layer(m_node, m_optimized && !m_live);
+ 
+-    setBlurGlass(m_node, options.glass && backdrop == nullptr);
++    setBlurGlass(m_node, glass);
+ 
+     wlr_scene_node_set_enabled(&m_node->node, true);
+     wlr_scene_node_set_position(&m_node->node, drawBox.x, drawBox.y);
+diff --git a/src/scene/surface_blur.h b/src/scene/surface_blur.h
+index 2b86ee09..185807ea 100644
+--- a/src/scene/surface_blur.h
++++ b/src/scene/surface_blur.h
+@@ -28,6 +28,8 @@ namespace umbriel {
+     std::string backdropEffect;
+     // Draws the blur through the [appearance.glass] lens. A backdrop effect takes its place.
+     bool glass = false;
++    // The rule asks for glass without blur, which refracts the sharp backdrop.
++    bool clear = false;
+   };
+ 
+   // Applies or removes the [appearance.glass] lens on a blur node.
+diff --git a/src/view/decoration.cpp b/src/view/decoration.cpp
+index 1ba04385..599776d6 100644
+--- a/src/view/decoration.cpp
++++ b/src/view/decoration.cpp
+@@ -102,12 +102,13 @@ namespace umbriel {
+     };
+     m_blurOptions = SurfaceBlurOptions{
+         .ignoreAlpha = static_cast<float>(rule.blurIgnoreAlpha.value_or(0.4)),
+-        .enabled = rule.blur.value_or(false),
++        .enabled = rule.blur.value_or(false) || rule.glass.value_or(false),
+         .optimized = rule.blurOptimized,
+         .clientRequests = rule.blurClientRequests,
+         .requestIgnoreAlpha = static_cast<float>(rule.blurIgnoreAlpha.value_or(0.0)),
+         .backdropEffect = rule.backdropEffect.value_or("") == kEffectOff ? "" : rule.backdropEffect.value_or(""),
+         .glass = rule.glass.value_or(false),
++        .clear = !rule.blur.value_or(false),
+     };
+     m_popupBlurOptions = SurfaceBlurOptions{
+         .ignoreAlpha = static_cast<float>(rule.blurIgnoreAlpha.value_or(0.4)),
+diff --git a/src/view/view_rules.cpp b/src/view/view_rules.cpp
+index 189e8b15..aa62eea6 100644
+--- a/src/view/view_rules.cpp
++++ b/src/view/view_rules.cpp
+@@ -807,7 +807,7 @@ namespace umbriel {
+       }
+     };
+     update(m_ruleOpacity, rule.opacity.value_or(1.0));
+-    update(m_ruleBlur, rule.blur.value_or(false) ? 1.0 : 0.0);
++    update(m_ruleBlur, rule.blur.value_or(false) || rule.glass.value_or(false) ? 1.0 : 0.0);
+     updateBorderColor(focusChanged);
+     setFadeAlpha(m_fadeAlpha);
+     m_ruleCaptureBlocked = rule.blockCapture.value_or(false);
+diff --git a/umbrielfx/include/umbrielfx/types/wlr_scene.h b/umbrielfx/include/umbrielfx/types/wlr_scene.h
+index 9b583a4e..58973089 100644
+--- a/umbrielfx/include/umbrielfx/types/wlr_scene.h
++++ b/umbrielfx/include/umbrielfx/types/wlr_scene.h
+@@ -960,7 +960,9 @@ void wlr_scene_blur_set_shell_material(struct wlr_scene_blur* blur, const struct
+ /**
+  * Draw the blur through curved glass, or plainly when glass is NULL. The glass
+  * follows the clipped region when that keeps its inside, else the node box.
+- * Shell materials and backdrop programs draw without it.
++ * Shell materials and backdrop programs draw without it. At zero blur strength
++ * the glass is clear: it refracts the sharp live backdrop, so the node must not
++ * be set to blur only the bottom layer.
+  */
+ void wlr_scene_blur_set_glass(struct wlr_scene_blur* blur, const struct fx_glass* glass);
+ 
+diff --git a/umbrielfx/internal/types/scene/render.h b/umbrielfx/internal/types/scene/render.h
+index 9a1c4665..f23077e2 100644
+--- a/umbrielfx/internal/types/scene/render.h
++++ b/umbrielfx/internal/types/scene/render.h
+@@ -80,6 +80,8 @@ void logical_to_buffer_pixel_centers(
+ 
+ struct wlr_texture* scene_buffer_get_texture(struct wlr_scene_buffer* scene_buffer, struct wlr_renderer* renderer);
+ 
++// Glass at zero blur strength refracts the sharp backdrop.
++bool scene_blur_is_clear_glass(const struct wlr_scene_blur* blur);
+ // How far glass displaces samples, in pixels at `scale`.
+ float scene_blur_glass_reach(const struct wlr_scene_blur* blur, float scale);
+ bool scene_blur_node_effective(struct wlr_scene* scene, const struct wlr_scene_blur* blur, struct blur_data* effective);
+diff --git a/umbrielfx/render/fx_renderer/fx_pass.c b/umbrielfx/render/fx_renderer/fx_pass.c
+index 70f5844a..82f208f6 100644
+--- a/umbrielfx/render/fx_renderer/fx_pass.c
++++ b/umbrielfx/render/fx_renderer/fx_pass.c
+@@ -3705,6 +3705,8 @@ static void render_blur_composite(
+   struct fx_renderer* renderer = pass->buffer->renderer;
+ 
+   const bool glass = fx_options->glass != NULL;
++  // Clear glass samples the full-resolution backdrop, everything else the half-resolution level.
++  const int divisor = glass && fx_options->blur_strength <= 0.0F ? 1 : 2;
+   const bool effects = glass || fx_options->shell != NULL || blur_data_should_parameters_blur_effects(blur_data);
+   const bool corners = glass
+       || !fx_corner_fradii_is_empty(&tex_options->corners)
+@@ -3749,13 +3751,13 @@ static void render_blur_composite(
+ 
+   glUniform1i(blur->tex, 0);
+   glUniform1f(blur->radius, blur_data->radius);
+-  const int sample_width = blur_level_dim(source_width, 2);
+-  const int sample_height = blur_level_dim(source_height, 2);
++  const int sample_width = blur_level_dim(source_width, divisor);
++  const int sample_height = blur_level_dim(source_height, divisor);
+   glUniform4f(
+       blur->sample_bounds, 0.5F / level_width, 0.5F / level_height, (sample_width - 0.5F) / level_width,
+       (sample_height - 0.5F) / level_height
+   );
+-  glUniform2f(blur->halfpixel, 0.5F / (level_width * 2.0F), 0.5F / (level_height * 2.0F));
++  glUniform2f(blur->halfpixel, 0.5F / (level_width * divisor), 0.5F / (level_height * divisor));
+   if (effects) {
+     glUniform1f(shader->blur.noise, blur_data->noise);
+     glUniform1f(shader->blur.brightness, blur_data->brightness);
+@@ -3788,10 +3790,10 @@ static void render_blur_composite(
+   set_tex_matrix(
+       blur->tex_proj, WL_OUTPUT_TRANSFORM_NORMAL,
+       &(struct wlr_fbox){
+-          .x = (double)offset_x / level_width,
+-          .y = (double)offset_y / level_height,
+-          .width = (double)width / level_width,
+-          .height = (double)height / level_height,
++          .x = (double)offset_x * 2 / divisor / level_width,
++          .y = (double)offset_y * 2 / divisor / level_height,
++          .width = (double)width * 2 / divisor / level_width,
++          .height = (double)height * 2 / divisor / level_height,
+       }
+   );
+ 
+@@ -3814,17 +3816,22 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
+     return;
+   }
+   const bool backdrop = fx_options->backdrop != NULL;
+-  if (!backdrop && (fx_options->blur_data == NULL || fx_options->blur_strength <= 0.0F)) {
++  const bool clear = fx_options->glass != NULL && fx_options->blur_strength <= 0.0F;
++  if (!backdrop && (fx_options->blur_data == NULL || (fx_options->blur_strength <= 0.0F && !clear))) {
+     return;
+   }
+-  const bool has_strength = !backdrop && fx_options->blur_strength < 1.0F;
++  const bool has_strength = !backdrop && !clear && fx_options->blur_strength < 1.0F;
+   struct blur_data effective_blur = {0};
+-  if (has_strength) {
++  if (clear) {
++    effective_blur = (struct blur_data){
++        .brightness = 1.0F, .contrast = 1.0F, .saturation = 1.0F, .reach = fx_options->blur_data->reach
++    };
++  } else if (has_strength) {
+     effective_blur = blur_data_apply_strength(fx_options->blur_data, fx_options->blur_strength);
+   } else if (fx_options->blur_data != NULL) {
+     effective_blur = *fx_options->blur_data;
+   }
+-  if (!backdrop && !is_scene_blur_enabled(&effective_blur)) {
++  if (!backdrop && !clear && !is_scene_blur_enabled(&effective_blur)) {
+     return;
+   }
+   if (pass->fx_offscreen_buffers == NULL) {
+@@ -3849,6 +3856,7 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
+   // rendered on this output at the current size. Without that, blur the live
+   // pass target rather than an empty buffer.
+   const bool use_optimized = !backdrop
++      && !clear
+       && fx_options->use_optimized_blur
+       && can_sample_optimized
+       && fbos->optimized_blur_valid
+@@ -3891,6 +3899,27 @@ void fx_render_pass_add_blur(struct fx_gles_render_pass* pass, struct fx_render_
+       pass->animation_failed = true;
+       goto finish;
+     }
++  } else if (clear) {
++    buffer = animation_backdrop(pass, fx_options, &effective_blur, &buffer_leased);
++    if (buffer == pass->buffer) {
++      // The target cannot be sampled while it is drawn to.
++      const int width = pass->buffer->buffer->width;
++      const int height = pass->buffer->buffer->height;
++      buffer = acquire_scratch_buffer(pass, true, width, height);
++      buffer_leased = buffer != NULL;
++      if (buffer != NULL) {
++        pixman_region32_t region;
++        init_blur_damage_region(
++            &region, tex_options->base.clip, &tex_options->base.dst_box, &effective_blur, width, height
++        );
++        if (!fx_render_pass_read_to_buffer(pass, &region, buffer, pass->buffer)) {
++          pass->animation_failed = true;
++        }
++        pixman_region32_fini(&region);
++        fx_framebuffer_bind(pass->buffer);
++      }
++    }
++    final_upsample = effective_blur;
+   } else if (!use_optimized || has_strength) {
+     // Render the blur into its own buffer
+     struct fx_render_blur_pass_options blur_options = *fx_options;
+diff --git a/umbrielfx/tests/glass.c b/umbrielfx/tests/glass.c
+index 0feaa193..87096b61 100644
+--- a/umbrielfx/tests/glass.c
++++ b/umbrielfx/tests/glass.c
+@@ -155,6 +155,24 @@ static bool linear_matches(struct stage* s) {
+   return ok;
+ }
+ 
++// Zero blur strength leaves the interior as sharp as no glass at all.
++static bool clear_is_sharp(struct stage* s) {
++  const struct fx_glass lens = {.refraction = 40, .bezel = 30};
++  wlr_scene_node_set_enabled(&s->blur->node, false);
++  bool ok = draw_whole(s);
++  memcpy(reference, pixels, sizeof(pixels));
++  wlr_scene_node_set_enabled(&s->blur->node, true);
++  wlr_scene_blur_set_strength(s->blur, 0);
++  wlr_scene_blur_set_glass(s->blur, &lens);
++  ok = draw_whole(s) && ok;
++  ok = check(differing(151, 131, 449, 269, 0) == 0, "clear glass keeps the interior sharp") && ok;
++  ok = check(differing(120, 180, 150, 220, 40) > 100, "clear glass refracts at the bezel") && ok;
++  // Ten pixels in, the bezel curve is 1 - sqrt(5) / 3, so the lens shows what lies 10.2 pixels further in.
++  ok = check(memcmp(pixels[200][130], reference[200][140], 4) == 0, "clear glass displaces by the lens curve") && ok;
++  wlr_scene_blur_set_strength(s->blur, 1);
++  return ok;
++}
++
+ static void preview(void) {
+   printf("P6\n%d %d\n255\n", W, H);
+   for (int y = 0; y < H; y++) {
+@@ -198,8 +216,11 @@ static bool run(struct fixture* f, bool want_preview) {
+ 
+   bool ok = optics(&s);
+   ok = reaches(&s) && ok;
++  ok = clear_is_sharp(&s) && ok;
+   ok = linear_matches(&s) && ok;
+-  for (int optimized = 0; optimized < 2; optimized++) {
++  for (int mode = 0; mode < 3; mode++) {
++    const bool optimized = mode == 1;
++    wlr_scene_blur_set_strength(s.blur, mode == 2 ? 0 : 1);
+     wlr_scene_blur_set_should_only_blur_bottom_layer(s.blur, optimized);
+     for (int inward = 0; inward < 2; inward++) {
+       const struct fx_glass glass = {
+@@ -215,8 +236,11 @@ static bool run(struct fixture* f, bool want_preview) {
+         output->transform = scaled ? WL_OUTPUT_TRANSFORM_180 : WL_OUTPUT_TRANSFORM_NORMAL;
+         char name[64];
+         snprintf(
+-            name, sizeof(name), "%s %s scale %.2f", optimized ? "optimized" : "live", inward ? "inward" : "outward",
+-            output->scale
++            name, sizeof(name), "%s %s scale %.2f",
++            optimized       ? "optimized"
++                : mode == 2 ? "clear"
++                            : "live",
++            inward ? "inward" : "outward", output->scale
+         );
+         ok = steps_match(&s, name, optimized) && ok;
+       }
+diff --git a/umbrielfx/types/scene/fx_nodes.c b/umbrielfx/types/scene/fx_nodes.c
+index 2fa9a4be..ae0cb756 100644
+--- a/umbrielfx/types/scene/fx_nodes.c
++++ b/umbrielfx/types/scene/fx_nodes.c
+@@ -287,11 +287,15 @@ void wlr_scene_blur_set_glass(struct wlr_scene_blur* blur, const struct fx_glass
+   scene_node_update(&blur->node, NULL);
+ }
+ 
++bool scene_blur_is_clear_glass(const struct wlr_scene_blur* blur) {
++  return blur->has_glass && !blur->has_shell_material && blur->strength <= 0.0f;
++}
++
+ float scene_blur_glass_reach(const struct wlr_scene_blur* blur, float scale) {
+   if (!blur->has_glass || blur->has_shell_material) {
+     return 0.0f;
+   }
+-  return fabsf(blur->glass.refraction) * (1.0f + blur->glass.dispersion) * scale;
++  return fabsf(blur->glass.refraction) * (1.0f + blur->glass.dispersion) * scale + 1.0f;
+ }
+ 
+ void wlr_scene_blur_set_size(struct wlr_scene_blur* blur, int width, int height) {
+diff --git a/umbrielfx/types/scene/wlr_scene.c b/umbrielfx/types/scene/wlr_scene.c
+index 208dc21a..e126fd85 100644
+--- a/umbrielfx/types/scene/wlr_scene.c
++++ b/umbrielfx/types/scene/wlr_scene.c
+@@ -2091,14 +2091,16 @@ get_luminance_multiplier(const struct wlr_color_luminances* src_lum, const struc
+ bool scene_blur_node_effective(
+     struct wlr_scene* scene, const struct wlr_scene_blur* blur, struct blur_data* effective
+ ) {
++  const bool clear = scene_blur_is_clear_glass(blur);
+   if (blur->alpha <= 0.0f
+-      || blur->strength <= 0.0f
++      || (blur->strength <= 0.0f && !clear)
++      || !is_scene_blur_enabled(&scene->blur_data)
+       || (blur->has_shell_material && (!blur->shell.blur || blur->shell.tint[3] >= 1.0f))) {
+     return false;
+   }
+   struct blur_data data =
+       blur->strength < 1.0f ? blur_data_apply_strength(&scene->blur_data, blur->strength) : scene->blur_data;
+-  if (!is_scene_blur_enabled(&data)) {
++  if (!clear && !is_scene_blur_enabled(&data)) {
+     return false;
+   }
+   if (effective != NULL) {
+@@ -2944,7 +2946,7 @@ bool scene_node_invisible(struct wlr_scene_node* node) {
+       return true;
+     }
+     // A backdrop program draws at zero native strength, so only then does the addon lookup run.
+-    if (blur->strength <= 0.0f && !blur->has_shell_material) {
++    if (blur->strength <= 0.0f && !blur->has_shell_material && !blur->has_glass) {
+       const struct scene_animation* animation = scene_animation_get(node);
+       return animation == NULL
+           || animation->shaders[FX_SLOT_WINDOW] == NULL
+-- 
+2.56.1
+

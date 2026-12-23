@@ -1,0 +1,9 @@
+# Translucent Noctalia surfaces for glass. Values saved from Noctalia's own settings take precedence over this file.
+[shell.panel]
+transparency_mode = "glass"
+
+[notification]
+background_opacity = 0.25
+
+[dock]
+background_opacity = 0.25

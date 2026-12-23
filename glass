@@ -1,0 +1,128 @@
+#!/bin/sh
+# Builds the patched Umbriel and switches the login session between it and the packaged one. Nothing outside $HOME and
+# this checkout changes, and a running session is left alone: every switch applies at the next login.
+set -eu
+
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+src=$here/src
+config_home=${XDG_CONFIG_HOME:-$HOME/.config}
+prefix=$HOME/.local/opt/umbriel-glass
+dropin=$config_home/systemd/user/umbriel.service.d/glass.conf
+glass=$config_home/umbriel/glass.toml
+noctalia=$config_home/noctalia/umbriel-glass.toml
+upstream=https://github.com/noctalia-dev/umbriel
+
+die() {
+  echo "glass: $*" >&2
+  exit 1
+}
+
+need() { command -v "$1" >/dev/null 2>&1 || die "$1 is missing"; }
+
+fetch() {
+  need git
+  commit=$(cat "$here/UPSTREAM")
+  if [ ! -d "$src/.git" ]; then
+    git init -q "$src"
+    git -C "$src" remote add origin "$upstream"
+  fi
+  # src/ belongs to this script: local edits there are discarded.
+  git -C "$src" cat-file -e "$commit^{commit}" 2>/dev/null || git -C "$src" fetch -q --depth 1 origin "$commit"
+  git -C "$src" checkout -q --force --detach "$commit"
+  git -C "$src" clean -fdq
+  for patch in "$here"/patches/*.patch; do
+    git -C "$src" apply --index "$patch" || die "$(basename "$patch") does not apply"
+  done
+  echo "Patched Umbriel $commit in $src"
+}
+
+build() {
+  need meson
+  fetch
+  # The packaged data directory holds the bundled effects and default configuration.
+  set -- -Dcpp_std=c++23 --buildtype=release -Db_lto=true --prefix /usr
+  if [ -f "$src/build-glass/build.ninja" ]; then
+    set -- "$@" --reconfigure
+  fi
+  meson setup "$src/build-glass" "$src" "$@"
+  meson compile -C "$src/build-glass" umbriel
+}
+
+install_fork() {
+  [ -x "$src/build-glass/umbriel" ] || die "run '$0 build' first"
+  mkdir -p "$prefix"
+  # Rename into place, so a session running the old binary keeps it.
+  cp "$src/build-glass/umbriel" "$prefix/umbriel.new"
+  mv "$prefix/umbriel.new" "$prefix/umbriel"
+  cp "$here/launch.sh" "$prefix/launch.new"
+  chmod +x "$prefix/launch.new"
+  mv "$prefix/launch.new" "$prefix/launch"
+}
+
+enable() {
+  [ -x /usr/bin/umbriel ] || die "the packaged Umbriel is not installed at /usr/bin/umbriel"
+  [ -f "$config_home/umbriel/config.toml" ] || die "$config_home/umbriel/config.toml does not exist"
+  need systemctl
+  install_fork
+  mkdir -p "$(dirname -- "$dropin")"
+  [ -e "$glass" ] || cp "$here/config/glass.toml" "$glass"
+  "$prefix/umbriel" config validate -c "$glass"
+  printf '[Service]\nExecStart=\nExecStart=%%h/.local/opt/umbriel-glass/launch\n' > "$dropin"
+  systemctl --user daemon-reload
+  echo "The patched Umbriel starts at the next login. Undo with: $0 disable"
+}
+
+disable() {
+  rm -f "$dropin"
+  rmdir "$(dirname -- "$dropin")" 2>/dev/null || :
+  systemctl --user daemon-reload
+  echo "The packaged Umbriel starts at the next login. $glass is kept."
+}
+
+status() {
+  if [ -e "$dropin" ]; then echo "next login: patched"; else echo "next login: packaged"; fi
+  pid=$(systemctl --user show -p MainPID --value umbriel.service 2>/dev/null || :)
+  if [ -n "$pid" ] && [ "$pid" != 0 ]; then echo "running now: $(readlink "/proc/$pid/exe" || echo unknown)"; fi
+  if [ -x "$prefix/umbriel" ]; then echo "installed: $("$prefix/umbriel" --version 2>&1 || :)"; fi
+  if [ -e "$noctalia" ]; then echo "noctalia: translucent"; else echo "noctalia: unchanged"; fi
+}
+
+demo() {
+  [ -x "$src/build-glass/umbriel" ] || die "run '$0 build' first"
+  [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ] || die "run the demo inside a graphical session"
+  need kitty
+  exec "$src/build-glass/umbriel" -c "$here/demo/demo.toml" -s "sh '$here/demo/clients.sh'"
+}
+
+case ${1:-} in
+  fetch) fetch ;;
+  build) build ;;
+  demo) demo ;;
+  enable) enable ;;
+  disable) disable ;;
+  noctalia-on)
+    mkdir -p "$(dirname -- "$noctalia")"
+    cp "$here/config/noctalia-glass.toml" "$noctalia"
+    echo "Added $noctalia"
+    ;;
+  noctalia-off)
+    rm -f "$noctalia"
+    echo "Removed $noctalia"
+    ;;
+  status) status ;;
+  *)
+    cat >&2 <<USAGE
+usage: $0 <command>
+
+  fetch         download the pinned Umbriel commit into src/ and apply the patches
+  build         fetch, then build src/build-glass/umbriel
+  demo          open a nested window with a clear glass terminal
+  enable        install to ~/.local/opt/umbriel-glass and start it from the next login
+  disable       start the packaged Umbriel from the next login
+  noctalia-on   make Noctalia's panels, dock and notifications translucent
+  noctalia-off  undo noctalia-on
+  status        show what runs now and what starts next
+USAGE
+    exit 2
+    ;;
+esac
