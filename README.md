@@ -2,7 +2,7 @@
 
 Refractive "liquid glass" for the [Umbriel](https://github.com/noctalia-dev/umbriel) Wayland compositor, as a patch set.
 
-![A transparent terminal bending the pattern behind it along its edges](docs/images/demo.png)
+![Two transparent terminals and the Noctalia bar bending a colorful wallpaper along their edges](docs/images/demo.webp)
 
 Glass bends the backdrop along the edges of a surface, separates its colors slightly, and lights the rim. It runs inside umbrielfx, Umbriel's renderer, as a variant of the native blur pass, so it can read past a surface's edges and repaints only what changed.
 
