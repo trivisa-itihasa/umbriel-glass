@@ -10,9 +10,11 @@ The native blur shrinks and enlarges the backdrop in several passes. Its last pa
 
 1. finds the distance to the nearest edge and the edge's outward normal
 2. turns the depth inside the bezel into a slope: `s = 1 - depth / bezel`
-3. displaces the sample along the normal by `refraction * (1 - sqrt(1 - s²))`, the profile of a quarter circle
+3. displaces the sample along the normal, up to `refraction` at the edge
 4. samples red and blue at slightly different displacements
 5. blends the tint, the edge light and the outline
+
+The bezel's cross section is a squircle, `height = (1 - s⁴)^(1/4)`, which flattens before it meets the interior and so leaves no visible seam. Its slope and Snell's law, with a refractive index of 1.5, give the angle by which a ray from straight above bends. The displacement is proportional to the tangent of that angle and scaled to equal `refraction` at the edge, where the surface is vertical. The changing thickness of the glass is ignored.
 
 Lines of equal depth start as the exact outline, so the lens meets the corner of the window whatever the bezel. Their corner radius grows with depth, which avoids a crease where two edges meet. Tint and light blend in encoded color, so output composed in linear light keeps the same look.
 

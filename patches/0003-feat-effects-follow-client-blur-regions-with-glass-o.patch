@@ -736,7 +736,7 @@ index 09ef6f4..5babee7 100644
  }
  
 diff --git a/umbrielfx/render/fx_renderer/shaders/blur2.frag b/umbrielfx/render/fx_renderer/shaders/blur2.frag
-index 0fd1bf8..59a57a8 100644
+index da6bab9..6379295 100644
 --- a/umbrielfx/render/fx_renderer/shaders/blur2.frag
 +++ b/umbrielfx/render/fx_renderer/shaders/blur2.frag
 @@ -250,6 +250,11 @@ uniform vec4 glass_lens;  // refraction, bezel, dispersion, highlight
@@ -751,7 +751,7 @@ index 0fd1bf8..59a57a8 100644
  float umbriel_rounded_rect_distance(vec2 p, vec2 half_size, float r);
  
  #define GLASS_CORNER_GROWTH 0.5
-@@ -262,9 +267,10 @@ struct Glass {
+@@ -263,9 +268,10 @@ struct Glass {
  
  Glass glass_surface() {
    Glass glass;
@@ -763,7 +763,7 @@ index 0fd1bf8..59a57a8 100644
    vec2 row = p.y < 0.0 ? glass_radii.xy : glass_radii.zw;
    float corner = min(p.x < 0.0 ? row.x : row.y, min(half_size.x, half_size.y));
    glass.dist = umbriel_rounded_rect_distance(p, half_size, corner);
-@@ -292,13 +298,37 @@ Glass glass_surface() {
+@@ -293,6 +299,29 @@ Glass glass_surface() {
    depth = mix(-glass.dist, depth, smoothstep(0.0, max(corner, 1.0), depth));
    glass.normal = n * sign(p);
    glass.slope = 1.0 - clamp(depth / bezel, 0.0, 1.0);
@@ -793,16 +793,17 @@ index 0fd1bf8..59a57a8 100644
    return glass;
  }
  
+@@ -312,7 +341,8 @@ float glass_displacement(float s) {
  vec4 glass_refract(vec2 uv, Glass glass) {
    // One buffer pixel is two half pixels of the half-resolution level.
-   float curve = 1.0 - sqrt(max(1.0 - glass.slope * glass.slope, 0.0));
+   float curve = glass_displacement(glass.slope);
 -  vec2 shift = -glass.normal * glass_lens.x * curve * halfpixel * 2.0;
 +  vec2 local = -glass.normal * glass_lens.x * curve;
 +  vec2 shift = vec2(dot(glass_local[0].xy, local), dot(glass_local[1].xy, local)) * halfpixel * 2.0;
    vec4 color = upsample(uv + shift);
    if (curve > 0.0 && glass_lens.z > 0.0) {
      color.r = upsample(uv + shift * (1.0 - glass_lens.z)).r;
-@@ -366,6 +396,11 @@ void main() {
+@@ -380,6 +410,11 @@ void main() {
        clip_radius_bottom_right
    );
    gl_FragColor = color * alpha * quad_corner_alpha * clip_corner_alpha;
@@ -815,10 +816,10 @@ index 0fd1bf8..59a57a8 100644
    gl_FragColor = shell_pixel(color) * alpha;
  #else
 diff --git a/umbrielfx/tests/glass.c b/umbrielfx/tests/glass.c
-index 59c5e37..9f5e8eb 100644
+index 601e89c..b287f0e 100644
 --- a/umbrielfx/tests/glass.c
 +++ b/umbrielfx/tests/glass.c
-@@ -186,6 +186,62 @@ static bool clear_is_sharp(struct stage* s) {
+@@ -192,6 +192,62 @@ static bool clear_is_sharp(struct stage* s) {
    return ok;
  }
  
@@ -881,7 +882,7 @@ index 59c5e37..9f5e8eb 100644
  static void preview(void) {
    printf("P6\n%d %d\n255\n", W, H);
    for (int y = 0; y < H; y++) {
-@@ -230,6 +286,7 @@ static bool run(struct fixture* f, bool want_preview) {
+@@ -236,6 +292,7 @@ static bool run(struct fixture* f, bool want_preview) {
    bool ok = optics(&s);
    ok = reaches(&s) && ok;
    ok = clear_is_sharp(&s) && ok;

@@ -3,6 +3,10 @@ From: trivisa-itihasa <trivisa.itihasa@gmail.com>
 Date: Wed, 23 Dec 2026 00:58:47 +0900
 Subject: [PATCH] feat(effects): add refractive glass to native blur
 
+The cross section is a squircle, which flattens before it meets the interior and
+leaves no visible seam. The displacement follows from its slope by Snell's law with
+an index of 1.5, scaled to equal the refraction setting at the edge.
+
 Contours of the lens start as the outline itself and get rounder with depth. A
 bezel wider than the corner radius therefore stays on the window's corner.
 
@@ -38,14 +42,14 @@ Title bar glass is drawn before the content's glass, so neither refracts the oth
  umbrielfx/render/fx_renderer/fx_pass.c        |  40 ++-
  umbrielfx/render/fx_renderer/fx_renderer.c    |   5 +
  umbrielfx/render/fx_renderer/shaders.c        |  30 +-
- .../render/fx_renderer/shaders/blur2.frag     | 106 ++++++-
+ .../render/fx_renderer/shaders/blur2.frag     | 120 +++++++-
  umbrielfx/tests/glass.c                       | 271 ++++++++++++++++++
  umbrielfx/types/fx/blur_data.c                |   8 +-
  umbrielfx/types/scene/blur_damage.c           |   2 +
  umbrielfx/types/scene/fx_nodes.c              |  18 ++
  umbrielfx/types/scene/render_fx_nodes.c       |  13 +-
  umbrielfx/types/scene/wlr_scene.c             |  93 +++++-
- 34 files changed, 875 insertions(+), 38 deletions(-)
+ 34 files changed, 889 insertions(+), 38 deletions(-)
  create mode 100644 tests/harness/checks/render/glass.sh
  create mode 100644 umbrielfx/tests/glass.c
 
@@ -951,7 +955,7 @@ index 0532242..09ef6f4 100644
    }
    GLuint program = shader->composite.blur.base.program;
 diff --git a/umbrielfx/render/fx_renderer/shaders/blur2.frag b/umbrielfx/render/fx_renderer/shaders/blur2.frag
-index 9c06ae4..0fd1bf8 100644
+index 9c06ae4..da6bab9 100644
 --- a/umbrielfx/render/fx_renderer/shaders/blur2.frag
 +++ b/umbrielfx/render/fx_renderer/shaders/blur2.frag
 @@ -1,8 +1,9 @@
@@ -979,7 +983,7 @@ index 9c06ae4..0fd1bf8 100644
    vec4 sum = sample_texel(uv + vec2(-halfpixel.x * 2.0, 0.0) * radius);
  
    sum += sample_texel(uv + vec2(-halfpixel.x, halfpixel.y) * radius) * 2.0;
-@@ -243,7 +239,98 @@ void main() {
+@@ -243,7 +239,112 @@ void main() {
    sum += sample_texel(uv + vec2(0.0, -halfpixel.y * 2.0) * radius);
    sum += sample_texel(uv + vec2(-halfpixel.x, -halfpixel.y) * radius) * 2.0;
  
@@ -998,6 +1002,7 @@ index 9c06ae4..0fd1bf8 100644
 +float umbriel_rounded_rect_distance(vec2 p, vec2 half_size, float r);
 +
 +#define GLASS_CORNER_GROWTH 0.5
++#define GLASS_INDEX 1.5 // refractive index
 +
 +struct Glass {
 +  vec2 normal; // outward at the nearest edge
@@ -1040,9 +1045,22 @@ index 9c06ae4..0fd1bf8 100644
 +  return glass;
 +}
 +
++// How far the glass displaces a ray from straight above, as a fraction of the displacement at the edge. The bezel's cross
++// section is the squircle height = (1 - s^4)^(1/4), which flattens into the interior without a visible seam.
++float glass_displacement(float s) {
++  float s3 = s * s * s;
++  // The surface rises by s3 over a run of `run`; at the edge it is vertical.
++  float run = pow(max(1.0 - s3 * s, 0.0), 0.75);
++  vec2 incident = vec2(s3, run) / length(vec2(s3, run)); // sine, cosine
++  float sine = incident.x / GLASS_INDEX;
++  float cosine = sqrt(1.0 - sine * sine);
++  float bend = (incident.x * cosine - incident.y * sine) / (incident.y * cosine + incident.x * sine);
++  return bend / sqrt(GLASS_INDEX * GLASS_INDEX - 1.0);
++}
++
 +vec4 glass_refract(vec2 uv, Glass glass) {
 +  // One buffer pixel is two half pixels of the half-resolution level.
-+  float curve = 1.0 - sqrt(max(1.0 - glass.slope * glass.slope, 0.0));
++  float curve = glass_displacement(glass.slope);
 +  vec2 shift = -glass.normal * glass_lens.x * curve * halfpixel * 2.0;
 +  vec4 color = upsample(uv + shift);
 +  if (curve > 0.0 && glass_lens.z > 0.0) {
@@ -1079,7 +1097,7 @@ index 9c06ae4..0fd1bf8 100644
  
  #if EFFECTS
    float color_alpha = color.a;
-@@ -257,6 +344,9 @@ void main() {
+@@ -257,6 +358,9 @@ void main() {
    // Do *not* transpose the combined matrix when multiplying
    color = brightnessMatrix() * contrastMatrix() * saturationMatrix() * color;
    color.xyz += noiseAmount(v_texcoord);
@@ -1091,7 +1109,7 @@ index 9c06ae4..0fd1bf8 100644
    } else if (linear == TRANSFER_FUNCTION_SRGB && color_alpha != 0.0) {
 diff --git a/umbrielfx/tests/glass.c b/umbrielfx/tests/glass.c
 new file mode 100644
-index 0000000..57c6c14
+index 0000000..29bb036
 --- /dev/null
 +++ b/umbrielfx/tests/glass.c
 @@ -0,0 +1,271 @@
@@ -1242,11 +1260,11 @@ index 0000000..57c6c14
 +  ok = check(seen > 0, "an outward lens shows backdrop beyond its edge") && ok;
 +
 +  const float black[] = {0, 0, 0, 1};
-+  struct wlr_scene_rect* cover = wlr_scene_rect_create(&s->scene->tree, 40, 80, black);
++  struct wlr_scene_rect* cover = wlr_scene_rect_create(&s->scene->tree, 30, 80, black);
 +  wlr_scene_node_set_position(&cover->node, 100, 150);
-+  wlr_scene_node_set_position(&s->mover->node, 112, 170);
++  wlr_scene_node_set_position(&s->mover->node, 104, 170);
 +  ok = draw_whole(s) && ok;
-+  ok = check(red(141, 182), "the lens samples backdrop hidden by a node above it") && ok;
++  ok = check(red(131, 182), "the lens samples backdrop hidden by a node above it") && ok;
 +  wlr_scene_node_destroy(&cover->node);
 +  return ok;
 +}

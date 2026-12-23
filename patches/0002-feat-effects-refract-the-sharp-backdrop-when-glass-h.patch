@@ -19,10 +19,10 @@ Subject: [PATCH] feat(effects): refract the sharp backdrop when glass has no
  umbrielfx/include/umbrielfx/types/wlr_scene.h |  4 +-
  umbrielfx/internal/types/scene/render.h       |  2 +
  umbrielfx/render/fx_renderer/fx_pass.c        | 51 +++++++++---
- umbrielfx/tests/glass.c                       | 30 ++++++-
+ umbrielfx/tests/glass.c                       | 36 ++++++++-
  umbrielfx/types/scene/fx_nodes.c              |  6 +-
  umbrielfx/types/scene/wlr_scene.c             |  8 +-
- 17 files changed, 257 insertions(+), 32 deletions(-)
+ 17 files changed, 263 insertions(+), 32 deletions(-)
  create mode 100644 tests/harness/checks/render/glass_drag.sh
  create mode 100644 tests/harness/checks/render/glass_seam.sh
 
@@ -501,10 +501,10 @@ index 70f5844..82f208f 100644
      // Render the blur into its own buffer
      struct fx_render_blur_pass_options blur_options = *fx_options;
 diff --git a/umbrielfx/tests/glass.c b/umbrielfx/tests/glass.c
-index 57c6c14..59c5e37 100644
+index 29bb036..601e89c 100644
 --- a/umbrielfx/tests/glass.c
 +++ b/umbrielfx/tests/glass.c
-@@ -168,6 +168,24 @@ static bool linear_matches(struct stage* s) {
+@@ -168,6 +168,30 @@ static bool linear_matches(struct stage* s) {
    return ok;
  }
  
@@ -520,8 +520,14 @@ index 57c6c14..59c5e37 100644
 +  ok = draw_whole(s) && ok;
 +  ok = check(differing_inside() == 0, "clear glass keeps the interior sharp") && ok;
 +  ok = check(differing(120, 180, 150, 220, 40) > 100, "clear glass refracts at the bezel") && ok;
-+  // Ten pixels in, the bezel curve is 1 - sqrt(5) / 3, so the lens shows what lies 10.2 pixels further in.
-+  ok = check(memcmp(pixels[200][130], reference[200][140], 4) == 0, "clear glass displaces by the lens curve") && ok;
++  // The pixel 5.5 in shows what lies 14.9 in, through a squircle of index 1.5. A circle would show 22.4.
++  const int x = s->mover->node.x, y = s->mover->node.y;
++  wlr_scene_node_set_position(&s->mover->node, 133, 190);
++  ok = draw_whole(s) && red(125, 200) && ok;
++  wlr_scene_node_set_position(&s->mover->node, 137, 190);
++  ok = draw_whole(s) && !red(125, 200) && ok;
++  ok = check(ok, "clear glass displaces by the squircle") && ok;
++  wlr_scene_node_set_position(&s->mover->node, x, y);
 +  wlr_scene_blur_set_strength(s->blur, 1);
 +  return ok;
 +}
@@ -529,7 +535,7 @@ index 57c6c14..59c5e37 100644
  static void preview(void) {
    printf("P6\n%d %d\n255\n", W, H);
    for (int y = 0; y < H; y++) {
-@@ -211,8 +229,11 @@ static bool run(struct fixture* f, bool want_preview) {
+@@ -211,8 +235,11 @@ static bool run(struct fixture* f, bool want_preview) {
  
    bool ok = optics(&s);
    ok = reaches(&s) && ok;
@@ -542,7 +548,7 @@ index 57c6c14..59c5e37 100644
      wlr_scene_blur_set_should_only_blur_bottom_layer(s.blur, optimized);
      for (int inward = 0; inward < 2; inward++) {
        const struct fx_glass glass = {
-@@ -228,8 +249,11 @@ static bool run(struct fixture* f, bool want_preview) {
+@@ -228,8 +255,11 @@ static bool run(struct fixture* f, bool want_preview) {
          output->transform = scaled ? WL_OUTPUT_TRANSFORM_180 : WL_OUTPUT_TRANSFORM_NORMAL;
          char name[64];
          snprintf(

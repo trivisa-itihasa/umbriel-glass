@@ -196,7 +196,7 @@ index 5babee7..97be6c9 100644
    shader->body = glGetUniformLocation(program, "glass_body");
    shader->flare = glGetUniformLocation(program, "glass_flare");
 diff --git a/umbrielfx/render/fx_renderer/shaders/blur2.frag b/umbrielfx/render/fx_renderer/shaders/blur2.frag
-index 59a57a8..79683eb 100644
+index 6379295..403360c 100644
 --- a/umbrielfx/render/fx_renderer/shaders/blur2.frag
 +++ b/umbrielfx/render/fx_renderer/shaders/blur2.frag
 @@ -249,6 +249,7 @@ uniform vec4 glass_radii; // top left, top right, bottom left, bottom right
@@ -207,7 +207,7 @@ index 59a57a8..79683eb 100644
  
  uniform mat3 glass_local; // buffer pixels to the space of the lengths above, by rotation and mirroring only
  uniform vec4 glass_body;  // glass_box before its open edges moved out
-@@ -345,7 +346,10 @@ vec3 glass_shade(vec3 color, float color_alpha, Glass glass) {
+@@ -359,7 +360,10 @@ vec3 glass_shade(vec3 color, float color_alpha, Glass glass) {
    float glow = glass.slope * glass.slope * glass.slope * max(facing, 0.0);
    float light = glass_lens.w * clamp(rim * (0.2 + 0.8 * lit) + 0.2 * glow, 0.0, 1.0);
    color = mix(color, glass_tint.rgb * color_alpha, glass_tint.a);
@@ -220,7 +220,7 @@ index 59a57a8..79683eb 100644
  #endif
  
 diff --git a/umbrielfx/tests/glass.c b/umbrielfx/tests/glass.c
-index 9f5e8eb..3a2aeaf 100644
+index b287f0e..196aeed 100644
 --- a/umbrielfx/tests/glass.c
 +++ b/umbrielfx/tests/glass.c
 @@ -114,6 +114,17 @@ static bool optics(struct stage* s) {
@@ -241,7 +241,7 @@ index 9f5e8eb..3a2aeaf 100644
    wlr_scene_blur_set_glass(s->blur, &tinted);
    ok = draw(s, false) && ok;
    const uint8_t* p = pixels[200][300];
-@@ -299,6 +310,7 @@ static bool run(struct fixture* f, bool want_preview) {
+@@ -305,6 +316,7 @@ static bool run(struct fixture* f, bool want_preview) {
            .dispersion = 0.3f,
            .highlight = 0.6f,
            .tint = {1, 1, 1, 0.1f},
@@ -249,7 +249,7 @@ index 9f5e8eb..3a2aeaf 100644
        };
        wlr_scene_blur_set_glass(s.blur, &glass);
        for (int scaled = 0; scaled < 2; scaled++) {
-@@ -327,7 +339,7 @@ static bool run(struct fixture* f, bool want_preview) {
+@@ -333,7 +345,7 @@ static bool run(struct fixture* f, bool want_preview) {
    if (want_preview) {
      output->transform = WL_OUTPUT_TRANSFORM_NORMAL;
      wlr_scene_set_blur_data(s.scene, 2, 2, 0, 1, 1, 1.1f);
