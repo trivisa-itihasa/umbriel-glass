@@ -5,6 +5,8 @@ Subject: [PATCH] feat(effects): add refractive glass to native blur
 
 Visibility updates also visit glass that reads beyond the changed area, so an opaque
 client does not cull the backdrop that the title bar next to it refracts.
+
+Title bar glass is drawn before the content's glass, so neither refracts the other.
 ---
  docs/user/appearance.md                       |  31 +++
  docs/user/layer-rules.md                      |   2 +
@@ -17,7 +19,7 @@ client does not cull the backdrop that the title bar next to it refracts.
  src/config/resolve.cpp                        |   9 +
  src/layer/layer_surface.cpp                   |   5 +-
  src/scene/ssd_frame.cpp                       |   2 +
- src/scene/surface_blur.cpp                    |  34 ++-
+ src/scene/surface_blur.cpp                    |  54 +++-
  src/scene/surface_blur.h                      |   5 +
  src/view/decoration.cpp                       |   1 +
  tests/harness/checks/render/glass.sh          | 121 ++++++++
@@ -40,7 +42,7 @@ client does not cull the backdrop that the title bar next to it refracts.
  umbrielfx/types/scene/fx_nodes.c              |  18 ++
  umbrielfx/types/scene/render_fx_nodes.c       |  13 +-
  umbrielfx/types/scene/wlr_scene.c             |  93 ++++++-
- 34 files changed, 818 insertions(+), 37 deletions(-)
+ 34 files changed, 837 insertions(+), 38 deletions(-)
  create mode 100644 tests/harness/checks/render/glass.sh
  create mode 100644 umbrielfx/tests/glass.c
 
@@ -331,11 +333,31 @@ index eeeb067..45be49e 100644
          wlr_scene_blur_set_should_only_blur_bottom_layer(copy, m_blur->should_only_blur_bottom_layer);
          wlr_scene_node_set_position(&copy->node, m_blur->node.x, m_blur->node.y);
 diff --git a/src/scene/surface_blur.cpp b/src/scene/surface_blur.cpp
-index c07351e..7815033 100644
+index c07351e..0b43c95 100644
 --- a/src/scene/surface_blur.cpp
 +++ b/src/scene/surface_blur.cpp
-@@ -43,6 +43,22 @@ namespace umbriel {
+@@ -41,8 +41,42 @@ namespace umbriel {
+       return lookup.buffer;
+     }
  
++    // Puts a new surface blur below its content but above a title bar's blur, which reads the backdrop behind the
++    // content. Drawn the other way round, the title bar would refract what this blur already refracted.
++    void lowerAboveTitleBarBlur(wlr_scene_blur& blur) {
++      wlr_scene_node_lower_to_bottom(&blur.node);
++      const wl_list& siblings = blur.node.parent->children;
++      wlr_scene_node* titleBar = nullptr;
++      for (wl_list* link = blur.node.link.next; link != &siblings; link = link->next) {
++        wlr_scene_node* sibling = wl_container_of(link, sibling, link);
++        if (sibling->type != WLR_SCENE_NODE_BLUR) {
++          break;
++        }
++        titleBar = sibling;
++      }
++      if (titleBar != nullptr) {
++        wlr_scene_node_place_above(&blur.node, titleBar);
++      }
++    }
++
    } // namespace
  
 +  void setBlurGlass(wlr_scene_blur* blur, bool enabled) {
@@ -357,7 +379,16 @@ index c07351e..7815033 100644
    bool surfaceTransparent(wlr_surface* surface, const wlr_box& surfaceBox) {
      const pixman_box32_t box = {
          surfaceBox.x, surfaceBox.y, surfaceBox.x + surfaceBox.width, surfaceBox.y + surfaceBox.height
-@@ -173,6 +189,8 @@ namespace umbriel {
+@@ -145,7 +179,7 @@ namespace umbriel {
+       if (m_node == nullptr) {
+         return;
+       }
+-      wlr_scene_node_lower_to_bottom(&m_node->node);
++      lowerAboveTitleBarBlur(*m_node);
+       m_masked = ignoreAlpha > 0.0F;
+     }
+ 
+@@ -173,6 +207,8 @@ namespace umbriel {
      m_optimized = backdrop == nullptr && options.optimized.value_or(cfg.optimized);
      wlr_scene_blur_set_should_only_blur_bottom_layer(m_node, m_optimized && !m_live);
  
@@ -366,7 +397,7 @@ index c07351e..7815033 100644
      wlr_scene_node_set_enabled(&m_node->node, true);
      wlr_scene_node_set_position(&m_node->node, drawBox.x, drawBox.y);
      if (m_node->width != drawBox.width || m_node->height != drawBox.height) {
-@@ -195,13 +213,13 @@ namespace umbriel {
+@@ -195,13 +231,13 @@ namespace umbriel {
        frame.area.y += sourceY - blurY;
        corners = corner_radii_none();
      }
@@ -382,7 +413,7 @@ index c07351e..7815033 100644
        wlr_scene_node_set_clip_region(&m_node->node, nullptr);
      } else {
        pixman_region32_t clip;
-@@ -225,8 +243,20 @@ namespace umbriel {
+@@ -225,8 +261,20 @@ namespace umbriel {
          pixman_region32_init(&mapped);
          mapBlurRegionToNode(*clientRegion, clientBlur.source, drawBox.width, drawBox.height, &mapped);
          pixman_region32_intersect(&clip, &clip, &mapped);

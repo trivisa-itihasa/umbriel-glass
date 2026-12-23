@@ -10,19 +10,21 @@ Subject: [PATCH] feat(effects): refract the sharp backdrop when glass has no
  docs/user/window-rules-appearance.md          |  2 +-
  src/layer/layer_surface.cpp                   |  4 +-
  src/scene/ssd_frame.cpp                       | 10 ++-
- src/scene/surface_blur.cpp                    |  8 ++-
+ src/scene/surface_blur.cpp                    |  8 +-
  src/scene/surface_blur.h                      |  2 +
  src/view/decoration.cpp                       |  3 +-
  src/view/view_rules.cpp                       |  2 +-
- tests/harness/checks/render/glass_drag.sh     | 71 +++++++++++++++++++
+ tests/harness/checks/render/glass_drag.sh     | 71 +++++++++++++++++
+ tests/harness/checks/render/glass_seam.sh     | 79 +++++++++++++++++++
  umbrielfx/include/umbrielfx/types/wlr_scene.h |  4 +-
  umbrielfx/internal/types/scene/render.h       |  2 +
- umbrielfx/render/fx_renderer/fx_pass.c        | 51 ++++++++++---
- umbrielfx/tests/glass.c                       | 30 +++++++-
+ umbrielfx/render/fx_renderer/fx_pass.c        | 51 +++++++++---
+ umbrielfx/tests/glass.c                       | 30 ++++++-
  umbrielfx/types/scene/fx_nodes.c              |  6 +-
- umbrielfx/types/scene/wlr_scene.c             |  8 ++-
- 16 files changed, 178 insertions(+), 32 deletions(-)
+ umbrielfx/types/scene/wlr_scene.c             |  8 +-
+ 17 files changed, 257 insertions(+), 32 deletions(-)
  create mode 100644 tests/harness/checks/render/glass_drag.sh
+ create mode 100644 tests/harness/checks/render/glass_seam.sh
 
 diff --git a/docs/user/appearance.md b/docs/user/appearance.md
 index 0df0e74..c4a45e8 100644
@@ -135,10 +137,10 @@ index 45be49e..9b8fbad 100644
          wlr_scene_blur_set_alpha(copy, m_blur->alpha);
          wlr_scene_blur_set_should_only_blur_bottom_layer(copy, m_blur->should_only_blur_bottom_layer);
 diff --git a/src/scene/surface_blur.cpp b/src/scene/surface_blur.cpp
-index 7815033..0276078 100644
+index 0b43c95..7514563 100644
 --- a/src/scene/surface_blur.cpp
 +++ b/src/scene/surface_blur.cpp
-@@ -185,11 +185,13 @@ namespace umbriel {
+@@ -203,11 +203,13 @@ namespace umbriel {
        wlr_scene_node_set_animation(&m_node->node, FX_SLOT_WINDOW, backdrop, &parameters);
        m_backdrop = backdrop;
      }
@@ -277,6 +279,91 @@ index 0000000..3ffe81f
 +pointer_release
 +expect_bar "after the drag" released
 +echo "title bar glass keeps the backdrop below an opaque client through a drag"
+diff --git a/tests/harness/checks/render/glass_seam.sh b/tests/harness/checks/render/glass_seam.sh
+new file mode 100644
+index 0000000..fb98975
+--- /dev/null
++++ b/tests/harness/checks/render/glass_seam.sh
+@@ -0,0 +1,79 @@
++#!/usr/bin/env bash
++# A drag shows the content's glass beside the title bar's. The two must refract one backdrop, not each other.
++set -euo pipefail
++source "$(dirname "$UMBRIEL_HARNESS_LIB")/title_bar.sh"
++
++cat >>"$UMBRIEL_CONFIG" <<'EOC'
++[animation]
++enabled = false
++[appearance]
++border_width = 2
++outer_border_width = 0
++corner_radius = 10
++drag_opacity = 0.75
++[appearance.shadow]
++enabled = false
++[appearance.title_bar]
++mode = "forced"
++height = 28
++button_background = false
++button_glyph = "never"
++[colors]
++backdrop = "#000000FF"
++[colors.title_bar]
++background = "#00000000"
++background_unfocused = "#00000000"
++text = "#00000000"
++text_unfocused = "#00000000"
++[appearance.blur]
++enabled = true
++optimized = false
++[appearance.glass]
++refraction = 70
++bezel = 128
++dispersion = 0.0
++highlight = 0.0
++tint = "#FFFFFF00"
++[[window_rule]]
++match.title = "^glass-seam$"
++blur = false
++glass = true
++blur_ignore_alpha = 0.0
++default_floating = true
++default_floating_size_px = { width = 480, height = 300 }
++default_position = { x = 100, y = 148, anchor = "top_left" }
++EOC
++"$UMBRIEL" config validate -c "$UMBRIEL_CONFIG" >/dev/null
++"$UMBRIEL" msg config-reload >/dev/null
++"$UMBRIEL" msg workspace-set-layout stacking >/dev/null
++"$UMBRIEL_LAYER_CLIENT" HEADLESS-1 0 >"$UMBRIEL_RUNTIME_DIR/wallpaper.log" 2>&1 &
++await_lines "$UMBRIEL_RUNTIME_DIR/wallpaper.log" ready 1
++"$UMBRIEL_LAYER_CLIENT" HEADLESS-1 0 bottom-layer >"$UMBRIEL_RUNTIME_DIR/square.log" 2>&1 &
++await_lines "$UMBRIEL_RUNTIME_DIR/square.log" ready 1
++OPAQUE_BUFFER=1 FOLLOW_CONFIGURES=1 FILL_COLOR=0xFFFF0000 \
++  "$UMBRIEL_UNMAP_CLIENT" glass-seam 480 300 >"$UMBRIEL_RUNTIME_DIR/window.log" 2>&1 &
++await_window glass-seam
++
++# The green square ends at y=200, 60 px below the frame's top once the window is dragged to y=168. The lens shows these
++# rows of the title bar what lies 52 to 56 px below the top, still green. Refracted twice, they reach the blue below.
++expect_seam() {
++  local phase=$1 image=$UMBRIEL_RUNTIME_DIR/$2.png x y row
++  "$UMBRIEL" settle >/dev/null
++  read -r x y < <(window_by_title glass-seam | jq -r '[.x, .y] | @tsv')
++  if [[ "$x $y" != "20 168" ]]; then
++    echo "$phase: window at $x,$y, expected 20,168"
++    exit 1
++  fi
++  grim -o HEADLESS-1 "$image"
++  for row in 18 14 8 3; do
++    assert_region_rgb "$image" "20x1+165+$((y - row))" 0 255 0 "$phase, $row px above the client"
++  done
++}
++
++pointer_hold 1280 720 move 200 134 press 272 move 160 144 move 120 154 -- release 272
++expect_seam "during the drag" held
++# The client covers three quarters of its own glass, which continues the title bar's.
++assert_region_rgb "$UMBRIEL_RUNTIME_DIR/held.png" "20x1+165+171" 191 64 0 "during the drag, below the seam"
++pointer_release
++expect_seam "after the drag" released
++echo "title bar glass and content glass refract the same backdrop"
 diff --git a/umbrielfx/include/umbrielfx/types/wlr_scene.h b/umbrielfx/include/umbrielfx/types/wlr_scene.h
 index 9b583a4..5897308 100644
 --- a/umbrielfx/include/umbrielfx/types/wlr_scene.h

@@ -293,7 +293,7 @@ index 0000000..bbb508d
 +
 +} // namespace umbriel
 diff --git a/src/scene/surface_blur.cpp b/src/scene/surface_blur.cpp
-index 0276078..2be72ab 100644
+index 7514563..77c9062 100644
 --- a/src/scene/surface_blur.cpp
 +++ b/src/scene/surface_blur.cpp
 @@ -2,6 +2,7 @@
@@ -304,7 +304,7 @@ index 0276078..2be72ab 100644
  
  extern "C" {
  #include <umbrielfx/render/effect.h>
-@@ -217,6 +218,7 @@ namespace umbriel {
+@@ -235,6 +236,7 @@ namespace umbriel {
      }
      const pixman_region32_t* shape =
          shapeSource != nullptr ? wlr_scene_node_get_clip_region(&shapeSource->node) : nullptr;
@@ -312,7 +312,7 @@ index 0276078..2be72ab 100644
      // A client request is a node clip, never a smaller node: the transparency
      // mask stretches over the whole node, so shrinking it would shift the mask.
      if (shape == nullptr && !clientArea) {
-@@ -245,7 +247,10 @@ namespace umbriel {
+@@ -263,7 +265,10 @@ namespace umbriel {
          pixman_region32_init(&mapped);
          mapBlurRegionToNode(*clientRegion, clientBlur.source, drawBox.width, drawBox.height, &mapped);
          pixman_region32_intersect(&clip, &clip, &mapped);
@@ -324,7 +324,7 @@ index 0276078..2be72ab 100644
            // The client's region, not its buffer, is the visible body the lens has to follow.
            const pixman_box32_t* extents = pixman_region32_extents(&mapped);
            frame = {
-@@ -262,6 +267,7 @@ namespace umbriel {
+@@ -280,6 +285,7 @@ namespace umbriel {
        wlr_scene_node_set_clip_region(&m_node->node, &clip);
        pixman_region32_fini(&clip);
      }

@@ -34,6 +34,7 @@ The patches add:
 | `tests/unit/glass_shape.cpp` | Outlines recovered from real Noctalia blur regions |
 | `tests/harness/checks/render/glass.sh` | Rules and reloads in a running compositor |
 | `tests/harness/checks/render/glass_drag.sh` | Title bar glass above an opaque client before, during and after a drag |
+| `tests/harness/checks/render/glass_seam.sh` | Title bar glass and content glass refracting the same backdrop during a drag |
 
 ```sh
 meson setup build-debug -Dcpp_std=c++23 -Dtests=enabled --buildtype=debug
