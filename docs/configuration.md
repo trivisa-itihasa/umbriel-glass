@@ -10,6 +10,7 @@ refraction = 24
 bezel = 24
 dispersion = 0.1
 highlight = 0.5
+outline = 0.5
 tint = "#FFFFFF0F"
 ```
 
@@ -19,9 +20,10 @@ tint = "#FFFFFF0F"
 | `bezel` | `24` | 1 to 256 | Width of the curved edge, in logical pixels |
 | `dispersion` | `0.1` | 0.0 to 1.0 | How far red and blue separate; `0` turns the colored fringe off |
 | `highlight` | `0.5` | 0.0 to 1.0 | Strength of the edge light |
+| `outline` | `0.5` | 0.0 to 1.0 | Strength of the thin line along the edge, one logical pixel wide and equally bright all around; `0` turns it off |
 | `tint` | `#FFFFFF0F` | color | Color laid over the backdrop; its alpha sets the strength |
 
-These are the built-in defaults. The file installed by `./glass enable` uses a stronger lens: `refraction = 70`, `bezel = 44`, `dispersion = 0.08`, `highlight = 0.8`.
+These are the built-in defaults. The file installed by `./glass enable` uses a stronger lens: `refraction = 70`, `bezel = 44`, `dispersion = 0.08`, `highlight = 0.8`, `outline = 0.5`.
 
 When a surface is less than two bezels thick, the whole lens scales down to fit.
 

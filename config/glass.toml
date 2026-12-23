@@ -8,6 +8,7 @@ refraction = 70    # how far the edge bends the backdrop
 bezel = 44         # width of the curved edge
 dispersion = 0.08  # colored fringe; 0 turns it off
 highlight = 0.8    # light on the edge
+outline = 0.5      # thin line all around; 0 turns it off
 tint = "#FFFFFF08"
 
 # Title bars need a thin background for the glass to show.

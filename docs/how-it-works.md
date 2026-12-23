@@ -12,7 +12,7 @@ The native blur shrinks and enlarges the backdrop in several passes. Its last pa
 2. turns the depth inside the bezel into a slope: `s = 1 - depth / bezel`
 3. displaces the sample along the normal by `refraction * (1 - sqrt(1 - s²))`, the profile of a quarter circle
 4. samples red and blue at slightly different displacements
-5. blends the tint and the edge light
+5. blends the tint, the edge light and the outline
 
 Lines of equal depth start as the exact outline, so the lens meets the corner of the window whatever the bezel. Their corner radius grows with depth, which avoids a crease where two edges meet. Tint and light blend in encoded color, so output composed in linear light keeps the same look.
 
@@ -40,3 +40,4 @@ A region that covers less than 60% of its body, such as a frame, is drawn flat.
 | `0001` | Frosted glass, settings, rules, and damage tracking |
 | `0002` | Clear glass |
 | `0003` | Shapes recovered from blur regions, for shell surfaces |
+| `0004` | The thin line along the edge |
